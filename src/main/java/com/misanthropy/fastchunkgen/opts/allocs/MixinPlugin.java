@@ -1,4 +1,4 @@
-4package com.misanthropy.fastchunkgen.opts.allocs;
+package com.misanthropy.fastchunkgen.opts.allocs;
 
 import com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin;
 import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
