@@ -1,4 +1,4 @@
-package com.misanthropy.fastchunkgen.opts.allocs;
+4package com.misanthropy.fastchunkgen.opts.allocs;
 
 import com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin;
 import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
@@ -13,6 +13,8 @@ public class MixinPlugin extends ModuleMixinPlugin {
         if (!super.shouldApplyMixin(targetClassName, mixinClassName)) return false;
 
         if (mixinClassName.equals(PACKAGE + "MixinNbtCompound") && ModUtil.isModLoaded("recoleta")) return false;
+
+        if (mixinClassName.equals(PACKAGE + "object_pooling_caching.MixinOreFeature") && ModUtil.isModLoaded("owo")) return false;
 
         if (mixinClassName.equals(PACKAGE + "MixinNbtCompound") || mixinClassName.equals(PACKAGE + "MixinNbtList")) {
             return !ModCompat.isLithiumFamilyPresent();
