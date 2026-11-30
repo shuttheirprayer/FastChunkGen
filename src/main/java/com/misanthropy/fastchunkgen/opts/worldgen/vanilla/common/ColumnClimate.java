@@ -1,9 +1,7 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
 import net.minecraft.util.KeyDispatchDataCodec;
-import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.DensityFunction;
-import net.minecraft.world.level.levelgen.NoiseRouter;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -25,18 +23,7 @@ public final class ColumnClimate implements DensityFunction {
         Arrays.fill(this.keys, Long.MIN_VALUE);
     }
 
-    public static Climate.Sampler wrap(Climate.Sampler sampler, NoiseRouter router) {
-        return new Climate.Sampler(
-                cache(sampler.temperature(), router.temperature()),
-                cache(sampler.humidity(), router.vegetation()),
-                cache(sampler.continentalness(), router.continents()),
-                cache(sampler.erosion(), router.erosion()),
-                cache(sampler.depth(), router.depth()),
-                cache(sampler.weirdness(), router.ridges()),
-                sampler.spawnTarget());
-    }
-
-    private static DensityFunction cache(DensityFunction wrapped, DensityFunction unwrapped) {
+    public static DensityFunction cache(DensityFunction wrapped, DensityFunction unwrapped) {
         Boolean yFree = Y_FREE.get(unwrapped);
         if (yFree == null) {
             yFree = SharedNoise.isYFree(wrapped);

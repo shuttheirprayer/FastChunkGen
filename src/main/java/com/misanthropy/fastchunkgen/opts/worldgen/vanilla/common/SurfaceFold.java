@@ -2,9 +2,12 @@ package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
 import com.misanthropy.fastchunkgen.base.common.util.Log;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface_fold.ISurfaceContext;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.placement.CaveSurface;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -14,6 +17,10 @@ public final class SurfaceFold {
     private static final int MAX_DEPTH = 48;
     private static final int CANARY_CALLS = 64;
     private static final int CHECK_EVERY = 4096;
+    private static final int FLOOR = 1;
+    private static final int CEILING = 2;
+    private static final int PRELIMINARY = 4;
+    private static final int MASKS = 8;
     private static final Dead NONE = new Dead(Long.MIN_VALUE, Long.MAX_VALUE);
     private static final Dead ALL = new Dead(Long.MAX_VALUE, Long.MIN_VALUE);
     private static volatile boolean off;
@@ -33,6 +40,12 @@ public final class SurfaceFold {
         }
     }
 
+    private static final class Depths {
+        final IntArrayList floor = new IntArrayList();
+        final IntArrayList ceiling = new IntArrayList();
+        boolean tooDeep;
+    }
+
     private SurfaceFold() {
     }
 
@@ -47,17 +60,72 @@ public final class SurfaceFold {
             final int size = sources.size();
             final long[] below = new long[size];
             final long[] from = new long[size];
+            final int[] deadMasks = new int[size];
             boolean skippable = false;
+            final Depths depths = new Depths();
+            for (SurfaceRules.RuleSource source : sources) collect(source, depths, 0);
             for (int i = 0; i < size; i++) {
                 final Dead dead = dead(sources.get(i), generation, 0);
                 below[i] = dead.below;
                 from[i] = dead.from;
                 skippable |= !dead.trivial();
+                if (!depths.tooDeep) {
+                    for (int mask = 1; mask < MASKS; mask++) {
+                        if (deadUnder(sources.get(i), mask, 0)) deadMasks[i] |= 1 << mask;
+                    }
+                }
+                skippable |= deadMasks[i] != 0;
             }
-            return new Plan(minY, height, skippable, below, from);
+            return new Plan(minY, height, skippable, below, from, deadMasks, depths.floor.toIntArray(), depths.ceiling.toIntArray());
         } catch (RuntimeException | LinkageError e) {
             return null;
         }
+    }
+
+    private static void collect(SurfaceRules.RuleSource source, Depths depths, int depth) {
+        if (depth > MAX_DEPTH) {
+            depths.tooDeep = true;
+            return;
+        }
+        final Class<?> type = source.getClass();
+        if (type == SurfaceRules.TestRuleSource.class) {
+            final SurfaceRules.TestRuleSource test = (SurfaceRules.TestRuleSource) source;
+            if (test.ifTrue().getClass() == SurfaceRules.StoneDepthCheck.class) {
+                final SurfaceRules.StoneDepthCheck check = (SurfaceRules.StoneDepthCheck) test.ifTrue();
+                final IntArrayList into = check.surfaceType() == CaveSurface.CEILING ? depths.ceiling : depths.floor;
+                into.add(check.offset());
+                into.add(check.addSurfaceDepth() ? 1 : 0);
+                into.add(check.secondaryDepthRange());
+            }
+            collect(test.thenRun(), depths, depth + 1);
+        } else if (type == SurfaceRules.SequenceRuleSource.class) {
+            for (SurfaceRules.RuleSource element : ((SurfaceRules.SequenceRuleSource) source).sequence()) collect(element, depths, depth + 1);
+        }
+    }
+
+    private static boolean deadUnder(SurfaceRules.RuleSource source, int mask, int depth) {
+        if (depth > MAX_DEPTH) return false;
+        final Class<?> type = source.getClass();
+        if (type == SurfaceRules.TestRuleSource.class) {
+            final SurfaceRules.TestRuleSource test = (SurfaceRules.TestRuleSource) source;
+            return falseUnder(test.ifTrue(), mask) || deadUnder(test.thenRun(), mask, depth + 1);
+        }
+        if (type == SurfaceRules.SequenceRuleSource.class) {
+            for (SurfaceRules.RuleSource element : ((SurfaceRules.SequenceRuleSource) source).sequence()) {
+                if (!deadUnder(element, mask, depth + 1)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean falseUnder(SurfaceRules.ConditionSource condition, int mask) {
+        if (condition == SurfaceRules.abovePreliminarySurface()) return (mask & PRELIMINARY) != 0;
+        if (condition.getClass() == SurfaceRules.StoneDepthCheck.class) {
+            final boolean ceiling = ((SurfaceRules.StoneDepthCheck) condition).surfaceType() == CaveSurface.CEILING;
+            return (mask & (ceiling ? CEILING : FLOOR)) != 0;
+        }
+        return false;
     }
 
     private static Dead dead(SurfaceRules.RuleSource source, WorldGenerationContext generation, int depth) {
@@ -124,18 +192,30 @@ public final class SurfaceFold {
         private final boolean skippable;
         private final long[] below;
         private final long[] from;
+        private final int[] deadMasks;
+        private final int[] floor;
+        private final int[] ceiling;
+        private final boolean depthMatters;
+        private final boolean preliminaryMatters;
         private final int[] all;
         private final AtomicReferenceArray<int[]> byY;
 
-        private Plan(int minY, int height, boolean skippable, long[] below, long[] from) {
+        private Plan(int minY, int height, boolean skippable, long[] below, long[] from, int[] deadMasks, int[] floor, int[] ceiling) {
             this.minY = minY;
             this.height = Math.max(height, 0);
             this.skippable = skippable;
             this.below = below;
             this.from = from;
+            this.deadMasks = deadMasks;
+            this.floor = floor;
+            this.ceiling = ceiling;
+            int any = 0;
+            for (int deadMask : deadMasks) any |= deadMask;
+            this.depthMatters = (any & 0xEE) != 0;
+            this.preliminaryMatters = (any & 0xF0) != 0;
             this.all = new int[below.length];
             for (int i = 0; i < this.all.length; i++) this.all[i] = i;
-            this.byY = skippable ? new AtomicReferenceArray<>(this.height) : null;
+            this.byY = skippable ? new AtomicReferenceArray<>(this.height * MASKS) : null;
         }
 
         public SurfaceRules.SurfaceRule build(List<SurfaceRules.RuleSource> sources, SurfaceRules.Context context) {
@@ -145,29 +225,50 @@ public final class SurfaceFold {
             return new Folded(rules, this, context);
         }
 
-        private int[] keep(int blockY) {
+        private int[] keep(int blockY, int mask) {
             final int index = blockY - this.minY;
-            if (index < 0 || index >= this.height) return this.all;
-            int[] keep = this.byY.get(index);
+            if (index < 0 || index >= this.height) return this.compute(blockY, mask);
+            final int slot = index * MASKS + mask;
+            int[] keep = this.byY.get(slot);
             if (keep == null) {
-                keep = this.compute(blockY);
-                this.byY.set(index, keep);
+                keep = this.compute(blockY, mask);
+                this.byY.set(slot, keep);
             }
             return keep;
         }
 
-        private int[] compute(int blockY) {
+        private boolean alive(int i, int blockY, int mask) {
+            return blockY >= this.below[i] && blockY < this.from[i] && (this.deadMasks[i] & 1 << mask) == 0;
+        }
+
+        private int[] compute(int blockY, int mask) {
             int kept = 0;
             for (int i = 0; i < this.all.length; i++) {
-                if (blockY >= this.below[i] && blockY < this.from[i]) kept++;
+                if (this.alive(i, blockY, mask)) kept++;
             }
             if (kept == this.all.length) return this.all;
             final int[] keep = new int[kept];
             kept = 0;
             for (int i = 0; i < this.all.length; i++) {
-                if (blockY >= this.below[i] && blockY < this.from[i]) keep[kept++] = i;
+                if (this.alive(i, blockY, mask)) keep[kept++] = i;
             }
             return keep;
+        }
+
+        private static int limit(int[] checks, int surfaceDepth, ISurfaceContext context) {
+            if (checks.length == 0) return Integer.MIN_VALUE;
+            int limit = Integer.MIN_VALUE;
+            double secondary = Double.NaN;
+            for (int i = 0; i < checks.length; i += 3) {
+                final int range = checks[i + 2];
+                int extra = 0;
+                if (range != 0) {
+                    if (Double.isNaN(secondary)) secondary = context.fcg$surfaceSecondary();
+                    extra = (int) Mth.map(secondary, -1.0D, 1.0D, 0.0D, range);
+                }
+                limit = Math.max(limit, 1 + checks[i] + (checks[i + 1] != 0 ? surfaceDepth : 0) + extra);
+            }
+            return limit;
         }
     }
 
@@ -177,6 +278,10 @@ public final class SurfaceFold {
         private final Plan plan;
         private final ISurfaceContext context;
         private int calls;
+        private int columnX = Integer.MIN_VALUE;
+        private int columnZ = Integer.MIN_VALUE;
+        private int floorLimit;
+        private int ceilingLimit;
 
         private Folded(SurfaceRules.SurfaceRule[] rules, Plan plan, SurfaceRules.Context context) {
             this.rules = rules;
@@ -184,11 +289,28 @@ public final class SurfaceFold {
             this.context = (ISurfaceContext) (Object) context;
         }
 
+        private int mask(int x, int z, int blockY) {
+            int mask = 0;
+            if (this.plan.depthMatters) {
+                if (x != this.columnX || z != this.columnZ) {
+                    final int surfaceDepth = this.context.fcg$getSurfaceDepth();
+                    this.floorLimit = Plan.limit(this.plan.floor, surfaceDepth, this.context);
+                    this.ceilingLimit = Plan.limit(this.plan.ceiling, surfaceDepth, this.context);
+                    this.columnX = x;
+                    this.columnZ = z;
+                }
+                if (this.context.fcg$getStoneDepthAbove() > this.floorLimit) mask |= FLOOR;
+                if (this.context.fcg$getStoneDepthBelow() > this.ceilingLimit) mask |= CEILING;
+            }
+            if (this.plan.preliminaryMatters && blockY < this.context.fcg$minSurfaceLevel()) mask |= PRELIMINARY;
+            return mask;
+        }
+
         @Override
         public BlockState tryApply(int x, int y, int z) {
             if (off) return this.full(x, y, z);
             final int blockY = this.context.fcg$getBlockY();
-            final int[] keep = this.plan.keep(blockY);
+            final int[] keep = this.plan.keep(blockY, this.mask(x, z, blockY));
             final SurfaceRules.SurfaceRule[] rules = this.rules;
             BlockState result = null;
             if (keep.length == rules.length) {

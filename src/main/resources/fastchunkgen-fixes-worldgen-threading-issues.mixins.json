@@ -8,6 +8,7 @@
     "compat.MixinBlueprintTreeFeature",
     "compat.MixinLibXLazyValue",
     "compat.MixinLostCitiesBoundedCache",
+    "compat.MixinPrehistoricFaunaChunkGenerator",
     "compat.MixinTFCavesCarver",
     "deadlocks.MixinDataFixerType",
     "deadlocks.MixinDataFixerTypeFailure",
