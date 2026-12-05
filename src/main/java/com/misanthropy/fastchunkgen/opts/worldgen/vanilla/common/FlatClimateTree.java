@@ -1,17 +1,29 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
+import com.misanthropy.fastchunkgen.base.common.util.Log;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class FlatClimateTree {
 
     private static final int PARAMETERS = 7;
+    private static final int DEPTH = 4;
+    private static final int MAX_BUCKETS = 8;
+    private static final int SLOTS = 64;
     private static final int[] BOUND_ORDER = {4, 6, 3, 2, 0, 1, 5};
     private static final Field INDEX, ROOT, CHILDREN, VALUE, PARAMETER_SPACE;
+    private static final int METRIC_CHECKS = 256;
+    private static final Map<Class<?>, AtomicInteger> METRICS = new ConcurrentHashMap<>();
     private static final Class<?> SUB_TREE, LEAF;
 
     static {
@@ -42,6 +54,11 @@ public final class FlatClimateTree {
     private static final class Search {
         final long[] target = new long[PARAMETERS];
         int last = -1;
+        long[] keys;
+        boolean[] filled;
+        int used;
+        int[] winners;
+        long[] distances;
     }
 
     private final long[] min;
@@ -49,7 +66,14 @@ public final class FlatClimateTree {
     private final int[] firstChild;
     private final int[] childCount;
     private final Object[] values;
+    private Object[] nodes;
+    private Map<Object, Integer> leaves;
     private final ThreadLocal<Search> searches = ThreadLocal.withInitial(Search::new);
+    private int[] rank;
+    private FlatClimateTree[] buckets;
+    private int[][] origins;
+    private long[] depthMin;
+    private long[] depthMax;
 
     private FlatClimateTree(long[] min, long[] max, int[] firstChild, int[] childCount, Object[] values) {
         this.min = min;
@@ -59,51 +83,228 @@ public final class FlatClimateTree {
         this.values = values;
     }
 
+    private void buildBuckets() {
+        final int n = this.childCount.length;
+        if (n < 2) return;
+        final int[] rank = new int[n];
+        final int[] stack = new int[n];
+        int top = 0;
+        int next = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            final int node = stack[--top];
+            rank[node] = next++;
+            for (int child = this.firstChild[node] + this.childCount[node] - 1; this.childCount[node] > 0 && child >= this.firstChild[node]; child--) stack[top++] = child;
+        }
+        final List<long[]> intervals = new ArrayList<>();
+        final int[] bucketOf = new int[n];
+        for (int node = 0; node < n; node++) {
+            if (this.childCount[node] != 0) continue;
+            final long low = this.min[node * PARAMETERS + DEPTH];
+            final long high = this.max[node * PARAMETERS + DEPTH];
+            int bucket = -1;
+            for (int b = 0; b < intervals.size(); b++) {
+                if (intervals.get(b)[0] == low && intervals.get(b)[1] == high) bucket = b;
+            }
+            if (bucket < 0) {
+                if (intervals.size() == MAX_BUCKETS) return;
+                bucket = intervals.size();
+                intervals.add(new long[]{low, high});
+            }
+            bucketOf[node] = bucket;
+        }
+        if (intervals.size() < 2) return;
+        final FlatClimateTree[] buckets = new FlatClimateTree[intervals.size()];
+        final int[][] origins = new int[intervals.size()][];
+        for (int b = 0; b < buckets.length; b++) {
+            final boolean[] kept = new boolean[n];
+            this.keep(0, b, bucketOf, kept);
+            final int[] order = new int[n];
+            final int[] newFirst = new int[n];
+            final int[] newCount = new int[n];
+            int size = 1;
+            for (int i = 0; i < size; i++) {
+                final int node = order[i];
+                newFirst[i] = size;
+                for (int child = this.firstChild[node]; child < this.firstChild[node] + this.childCount[node]; child++) {
+                    if (kept[child]) order[size++] = child;
+                }
+                newCount[i] = size - newFirst[i];
+                if (newCount[i] == 0) newFirst[i] = 0;
+            }
+            final long[] min = new long[size * PARAMETERS];
+            final long[] max = new long[size * PARAMETERS];
+            for (int i = size - 1; i >= 0; i--) {
+                for (int p = 0; p < PARAMETERS; p++) {
+                    if (p == DEPTH) continue;
+                    if (newCount[i] == 0) {
+                        min[i * PARAMETERS + p] = this.min[order[i] * PARAMETERS + p];
+                        max[i * PARAMETERS + p] = this.max[order[i] * PARAMETERS + p];
+                    } else {
+                        long low = Long.MAX_VALUE;
+                        long high = Long.MIN_VALUE;
+                        for (int child = newFirst[i]; child < newFirst[i] + newCount[i]; child++) {
+                            low = Math.min(low, min[child * PARAMETERS + p]);
+                            high = Math.max(high, max[child * PARAMETERS + p]);
+                        }
+                        min[i * PARAMETERS + p] = low;
+                        max[i * PARAMETERS + p] = high;
+                    }
+                }
+            }
+            buckets[b] = new FlatClimateTree(min, max, Arrays.copyOf(newFirst, size), Arrays.copyOf(newCount, size), new Object[size]);
+            origins[b] = Arrays.copyOf(order, size);
+        }
+        final long[] depthMin = new long[intervals.size()];
+        final long[] depthMax = new long[intervals.size()];
+        for (int b = 0; b < depthMin.length; b++) {
+            depthMin[b] = intervals.get(b)[0];
+            depthMax[b] = intervals.get(b)[1];
+        }
+        this.rank = rank;
+        this.depthMin = depthMin;
+        this.depthMax = depthMax;
+        this.origins = origins;
+        this.buckets = buckets;
+    }
+
+    private boolean keep(int node, int bucket, int[] bucketOf, boolean[] kept) {
+        boolean any;
+        if (this.childCount[node] == 0) {
+            any = bucketOf[node] == bucket;
+        } else {
+            any = false;
+            for (int child = this.firstChild[node]; child < this.firstChild[node] + this.childCount[node]; child++) {
+                any |= this.keep(child, bucket, bucketOf, kept);
+            }
+        }
+        kept[node] = any;
+        return any;
+    }
+
     public static FlatClimateTree build(Climate.ParameterList<?> list) {
         if (INDEX == null) return null;
         try {
-            final Object root = ROOT.get(INDEX.get(list));
-            final List<Object> nodes = new ArrayList<>();
-            nodes.add(root);
-            final List<int[]> links = new ArrayList<>();
-            for (int i = 0; i < nodes.size(); i++) {
-                final Object node = nodes.get(i);
-                if (SUB_TREE.isInstance(node)) {
-                    final Object[] children = (Object[]) CHILDREN.get(node);
-                    links.add(new int[]{nodes.size(), children.length});
-                    for (Object child : children) nodes.add(child);
-                } else if (LEAF.isInstance(node)) {
-                    links.add(new int[]{0, 0});
-                } else {
-                    return null;
-                }
-            }
-            final int n = nodes.size();
-            final long[] min = new long[n * PARAMETERS];
-            final long[] max = new long[n * PARAMETERS];
-            final int[] firstChild = new int[n];
-            final int[] childCount = new int[n];
-            final Object[] values = new Object[n];
-            for (int i = 0; i < n; i++) {
-                final Object node = nodes.get(i);
-                final Climate.Parameter[] space = (Climate.Parameter[]) PARAMETER_SPACE.get(node);
-                if (space.length != PARAMETERS) return null;
-                for (int p = 0; p < PARAMETERS; p++) {
-                    min[i * PARAMETERS + p] = space[p].min();
-                    max[i * PARAMETERS + p] = space[p].max();
-                }
-                firstChild[i] = links.get(i)[0];
-                childCount[i] = links.get(i)[1];
-                if (childCount[i] == 0) values[i] = VALUE.get(node);
-            }
-            return new FlatClimateTree(min, max, firstChild, childCount, values);
+            return fromRoot(ROOT.get(INDEX.get(list)));
         } catch (Throwable t) {
             return null;
         }
     }
 
+    public static FlatClimateTree buildTree(Object rTree) {
+        if (INDEX == null) return null;
+        try {
+            final FlatClimateTree tree = fromRoot(ROOT.get(rTree));
+            if (tree == null) return null;
+            final Map<Object, Integer> leaves = new IdentityHashMap<>();
+            for (int i = 0; i < tree.nodes.length; i++) {
+                if (tree.childCount[i] == 0) leaves.put(tree.nodes[i], i);
+            }
+            tree.leaves = leaves;
+            return tree;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean trustedMetric(Object metric) {
+        return metricChecks(metric).get() >= METRIC_CHECKS;
+    }
+
+    public static void checkedMetric(Object metric, boolean same) {
+        final AtomicInteger checks = metricChecks(metric);
+        if (same) {
+            checks.updateAndGet(n -> n < 0 ? n : n + 1);
+        } else if (checks.getAndSet(Integer.MIN_VALUE) >= 0) {
+            Log.MAIN.warn("Flat biome search is not used for distance metric {}: it disagreed with the vanilla search", metric.getClass().getName());
+        }
+    }
+
+    public static boolean failedMetric(Object metric) {
+        return metricChecks(metric).get() < 0;
+    }
+
+    private static AtomicInteger metricChecks(Object metric) {
+        final AtomicInteger checks = METRICS.get(metric.getClass());
+        if (checks != null) return checks;
+        return METRICS.computeIfAbsent(metric.getClass(), type -> new AtomicInteger(stateless(type) ? 0 : Integer.MIN_VALUE));
+    }
+
+    private static boolean stateless(Class<?> type) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) return false;
+            }
+        }
+        return true;
+    }
+
+    public int leafIndex(Object leaf) {
+        if (leaf == null) return -1;
+        final Integer index = this.leaves.get(leaf);
+        return index == null ? -1 : index;
+    }
+
+    public Object node(int index) {
+        return this.nodes[index];
+    }
+
+    public Object value(int index) {
+        return this.values[index];
+    }
+
+    private static FlatClimateTree fromRoot(Object root) throws IllegalAccessException {
+        final List<Object> nodes = new ArrayList<>();
+        nodes.add(root);
+        final List<int[]> links = new ArrayList<>();
+        for (int i = 0; i < nodes.size(); i++) {
+            final Object node = nodes.get(i);
+            if (SUB_TREE.isInstance(node)) {
+                final Object[] children = (Object[]) CHILDREN.get(node);
+                links.add(new int[]{nodes.size(), children.length});
+                for (Object child : children) nodes.add(child);
+            } else if (LEAF.isInstance(node)) {
+                links.add(new int[]{0, 0});
+            } else {
+                return null;
+            }
+        }
+        final int n = nodes.size();
+        final long[] min = new long[n * PARAMETERS];
+        final long[] max = new long[n * PARAMETERS];
+        final int[] firstChild = new int[n];
+        final int[] childCount = new int[n];
+        final Object[] values = new Object[n];
+        for (int i = 0; i < n; i++) {
+            final Object node = nodes.get(i);
+            final Climate.Parameter[] space = (Climate.Parameter[]) PARAMETER_SPACE.get(node);
+            if (space.length != PARAMETERS) return null;
+            for (int p = 0; p < PARAMETERS; p++) {
+                min[i * PARAMETERS + p] = space[p].min();
+                max[i * PARAMETERS + p] = space[p].max();
+            }
+            firstChild[i] = links.get(i)[0];
+            childCount[i] = links.get(i)[1];
+            if (childCount[i] == 0) values[i] = VALUE.get(node);
+        }
+        final FlatClimateTree tree = new FlatClimateTree(min, max, firstChild, childCount, values);
+        tree.nodes = nodes.toArray();
+        tree.buildBuckets();
+        return tree;
+    }
+
     public Object find(Climate.TargetPoint point) {
         final Search search = this.searches.get();
+        final int found = this.findIndex(search, point, search.last);
+        search.last = found;
+        return this.values[found];
+    }
+
+    public int findIndex(Climate.TargetPoint point, int last) {
+        return this.findIndex(this.searches.get(), point, last);
+    }
+
+    private int findIndex(Search search, Climate.TargetPoint point, int last) {
         final long[] target = search.target;
         target[0] = point.temperature();
         target[1] = point.humidity();
@@ -111,9 +312,69 @@ public final class FlatClimateTree {
         target[3] = point.erosion();
         target[4] = point.depth();
         target[5] = point.weirdness();
-        final int found = this.childCount[0] == 0 ? 0 : this.search(0, target, search.last);
-        search.last = found;
-        return this.values[found];
+        if (this.childCount[0] == 0) return 0;
+        if (this.buckets != null) return this.bucketed(search, target, last);
+        return this.search(0, target, last);
+    }
+
+    private int bucketed(Search search, long[] target, int last) {
+        if (last >= 0 && this.distance(last, target) == 0L) return last;
+        final FlatClimateTree[] buckets = this.buckets;
+        if (search.keys == null) {
+            search.keys = new long[SLOTS * PARAMETERS];
+            search.filled = new boolean[SLOTS];
+            search.winners = new int[SLOTS * buckets.length];
+            search.distances = new long[SLOTS * buckets.length];
+        }
+        long hash = 0L;
+        for (int p = 0; p < PARAMETERS; p++) {
+            if (p != DEPTH) hash = hash * 31L + target[p];
+        }
+        final long[] keys = search.keys;
+        int slot = (int) (hash ^ hash >>> 32) & (SLOTS - 1);
+        boolean hit = false;
+        while (search.filled[slot]) {
+            hit = true;
+            for (int p = 0; hit && p < PARAMETERS; p++) {
+                if (p != DEPTH) hit = keys[slot * PARAMETERS + p] == target[p];
+            }
+            if (hit) break;
+            slot = slot + 1 & (SLOTS - 1);
+        }
+        if (!hit && search.used >= SLOTS / 2) {
+            Arrays.fill(search.filled, false);
+            search.used = 0;
+            slot = (int) (hash ^ hash >>> 32) & (SLOTS - 1);
+        }
+        final int base = slot * buckets.length;
+        final long depth = target[DEPTH];
+        if (!hit) {
+            search.used++;
+            target[DEPTH] = 0L;
+            for (int b = 0; b < buckets.length; b++) {
+                final FlatClimateTree bucket = buckets[b];
+                final int leaf = bucket.childCount[0] == 0 ? 0 : bucket.search(0, target, -1);
+                search.winners[base + b] = this.origins[b][leaf];
+                search.distances[base + b] = bucket.distance(leaf, target);
+            }
+            target[DEPTH] = depth;
+            System.arraycopy(target, 0, keys, slot * PARAMETERS, PARAMETERS);
+            search.filled[slot] = true;
+        }
+        long best = Long.MAX_VALUE;
+        int winner = -1;
+        for (int b = 0; b < buckets.length; b++) {
+            final long above = depth - this.depthMax[b];
+            final long d = above > 0L ? above : Math.max(this.depthMin[b] - depth, 0L);
+            final long total = search.distances[base + b] + d * d;
+            final int leaf = search.winners[base + b];
+            if (total < best || total == best && this.rank[leaf] < this.rank[winner]) {
+                best = total;
+                winner = leaf;
+            }
+        }
+        if (last >= 0 && this.distance(last, target) == best) return last;
+        return winner;
     }
 
     private int search(int node, long[] target, int candidate) {

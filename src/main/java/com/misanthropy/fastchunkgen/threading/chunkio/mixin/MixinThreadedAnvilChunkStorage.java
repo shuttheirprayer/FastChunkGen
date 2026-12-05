@@ -2,11 +2,14 @@ package com.misanthropy.fastchunkgen.threading.chunkio.mixin;
 
 import com.ibm.asyncutil.locks.AsyncNamedLock;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.misanthropy.fastchunkgen.base.common.GlobalExecutors;
 import com.misanthropy.fastchunkgen.base.common.registry.SerializerAccess;
 import com.misanthropy.fastchunkgen.base.common.theinterface.IDirectStorage;
 import com.misanthropy.fastchunkgen.base.common.util.SneakyThrow;
 import com.misanthropy.fastchunkgen.base.mixin.access.IVersionedChunkStorage;
+import com.misanthropy.fastchunkgen.opts.chunkio.common.DirectBlockStates;
 import com.misanthropy.fastchunkgen.rewrites.chunkio.common.ChunkWriteCompletion;
 import com.misanthropy.fastchunkgen.threading.chunkio.common.*;
 import com.mojang.datafixers.DataFixer;
@@ -44,7 +47,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 @Mixin(ChunkMap.class)
@@ -301,7 +304,15 @@ public abstract class MixinThreadedAnvilChunkStorage extends ChunkStorage implem
         return originalReturn;
     }
 
-    private ConcurrentLinkedQueue<CompletableFuture<Void>> saveFutures = new ConcurrentLinkedQueue<>();
+    private Set<CompletableFuture<Void>> saveFutures = ConcurrentHashMap.newKeySet();
+
+    @Unique
+    private void fcg$trackSave(CompletableFuture<Void> future) {
+        if (saveFutures == null) saveFutures = ConcurrentHashMap.newKeySet();
+        final Set<CompletableFuture<Void>> futures = saveFutures;
+        futures.add(future);
+        future.whenComplete((unused, throwable) -> futures.remove(future));
+    }
 
     @Dynamic
     @Redirect(method = "m_202998_", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap;save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z"))
@@ -342,11 +353,11 @@ public abstract class MixinThreadedAnvilChunkStorage extends ChunkStorage implem
 
                 this.level.getProfiler().incrementCounter("chunkSave");
                 // C2ME start - async serialization
-                if (saveFutures == null) saveFutures = new ConcurrentLinkedQueue<>();
                 AsyncSerializationManager.Scope scope = new AsyncSerializationManager.Scope(chunk, level);
 
-                saveFutures.add(chunkLock.acquireLock(chunk.getPos()).toCompletableFuture().thenCompose(lockToken ->
-                        CompletableFuture.supplyAsync(() -> {
+                fcg$trackSave(chunkLock.acquireLock(chunk.getPos()).toCompletableFuture().thenCompose(lockToken -> {
+                    try {
+                        return CompletableFuture.supplyAsync(() -> {
                                     scope.open();
                                     if (holder.getChunkToSave() != originalSavingFuture) {
                                         this.mainThreadExecutor.execute(() -> {
@@ -391,8 +402,12 @@ public abstract class MixinThreadedAnvilChunkStorage extends ChunkStorage implem
                                         }
                                     }
                                     return unused;
-                                })
-                ));
+                                });
+                    } catch (RuntimeException | Error e) {
+                        lockToken.releaseLock();
+                        throw e;
+                    }
+                }));
                 this.markPosition(chunkPos, chunkStatus.getChunkType());
                 // C2ME end
                 return true;
@@ -404,9 +419,76 @@ public abstract class MixinThreadedAnvilChunkStorage extends ChunkStorage implem
         }
     }
 
-    @Inject(method = "tick(Ljava/util/function/BooleanSupplier;)V", at = @At("HEAD"))
-    private void onTick(CallbackInfo info) {
-        GlobalExecutors.executor.execute(() -> saveFutures.removeIf(CompletableFuture::isDone));
+    @Unique
+    private int fcg$deferDepth;
+
+    @Unique
+    private final Map<CompoundTag, List<Runnable>> fcg$deferredJobs = new IdentityHashMap<>();
+
+    @Unique
+    private final Map<ChunkPos, CompletableFuture<Void>> fcg$deferredWrites = new ConcurrentHashMap<>();
+
+    @WrapOperation(method = "saveChunkIfNeeded", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap;save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z"))
+    private boolean fcg$deferBlockStates(ChunkMap self, ChunkAccess chunk, Operation<Boolean> original) {
+        this.fcg$deferDepth++;
+        try {
+            return original.call(self, chunk);
+        } finally {
+            if (--this.fcg$deferDepth == 0) this.fcg$deferredJobs.clear();
+        }
+    }
+
+    @WrapOperation(method = "save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/storage/ChunkSerializer;write(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/ChunkAccess;)Lnet/minecraft/nbt/CompoundTag;"))
+    private CompoundTag fcg$serializeDeferred(ServerLevel level, ChunkAccess chunk, Operation<CompoundTag> original) {
+        if (this.fcg$deferDepth == 0) return original.call(level, chunk);
+        final DirectBlockStates.Deferred deferred = DirectBlockStates.deferFor(chunk);
+        final CompoundTag tag;
+        try {
+            tag = original.call(level, chunk);
+        } finally {
+            DirectBlockStates.stopDeferring(deferred);
+        }
+        if (!deferred.jobs().isEmpty()) this.fcg$deferredJobs.put(tag, deferred.jobs());
+        return tag;
+    }
+
+    @WrapOperation(method = "save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap;write(Lnet/minecraft/world/level/ChunkPos;Lnet/minecraft/nbt/CompoundTag;)V"))
+    private void fcg$writeDeferred(ChunkMap self, ChunkPos pos, CompoundTag tag, Operation<Void> original) {
+        final List<Runnable> jobs = this.fcg$deferredJobs.remove(tag);
+        if (jobs == null) {
+            if (!this.fcg$deferredJobs.isEmpty()) {
+                for (List<Runnable> unmatched : this.fcg$deferredJobs.values()) {
+                    for (Runnable job : unmatched) job.run();
+                }
+                DirectBlockStates.fillPlaceholders(tag, this.fcg$deferredJobs.keySet());
+                this.fcg$deferredJobs.clear();
+            }
+            final CompletableFuture<Void> pending = this.fcg$deferredWrites.get(pos);
+            if (pending != null) this.mainThreadExecutor.managedBlock(pending::isDone);
+            original.call(self, pos, tag);
+            return;
+        }
+        final CompletableFuture<Void> done = this.chunkLock.acquireLock(pos).toCompletableFuture().thenCompose(lockToken -> {
+            try {
+                return CompletableFuture.runAsync(() -> {
+                            for (Runnable job : jobs) job.run();
+                        }, GlobalExecutors.executor)
+                        .thenComposeAsync(unused -> {
+                            original.call(self, pos, tag);
+                            return ChunkWriteCompletion.take();
+                        }, this.mainThreadExecutor)
+                        .whenComplete((unused, throwable) -> {
+                            lockToken.releaseLock();
+                            if (throwable != null) LOGGER.error("Failed to save chunk {},{}", pos.x, pos.z, throwable);
+                        });
+            } catch (RuntimeException | Error e) {
+                lockToken.releaseLock();
+                throw e;
+            }
+        });
+        this.fcg$deferredWrites.put(pos, done);
+        done.whenComplete((unused, throwable) -> this.fcg$deferredWrites.remove(pos, done));
+        fcg$trackSave(done);
     }
 
     @Override

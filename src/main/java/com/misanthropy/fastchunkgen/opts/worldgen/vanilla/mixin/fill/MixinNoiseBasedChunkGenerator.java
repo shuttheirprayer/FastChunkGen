@@ -1,6 +1,8 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.fill;
 
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.CellBounds;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.Config;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.SectionFill;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -44,6 +46,7 @@ public abstract class MixinNoiseBasedChunkGenerator {
         cells.fcg$beginCellSorting(defaultBlock != AIR && !voidTerrain);
         noiseChunk.initializeForFirstCellX();
         final BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
+        final SectionFill fill = Config.writeNoiseDirectly ? new SectionFill() : null;
         final int cellWidth = cells.fcg$cellWidth();
         final int cellHeight = cells.fcg$cellHeight();
         final int cellCountXZ = 16 / cellWidth;
@@ -76,7 +79,7 @@ public abstract class MixinNoiseBasedChunkGenerator {
                                     final int z = minZ + cellZ * cellWidth + zInCell;
                                     final BlockState state = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, defaultBlock);
                                     if (state != AIR) {
-                                        section.setBlockState(x & 15, localY, z & 15, state, false);
+                                        if (fill == null || !fill.write(section, x & 15, localY, z & 15, state)) section.setBlockState(x & 15, localY, z & 15, state, false);
                                         fcg$updateHeightmap(oceanFloor, oceanFloorDone, x & 15, y, z & 15, state);
                                         fcg$updateHeightmap(worldSurface, worldSurfaceDone, x & 15, y, z & 15, state);
                                     }
@@ -98,7 +101,7 @@ public abstract class MixinNoiseBasedChunkGenerator {
                                 if (state == null) state = defaultBlock;
                                 state = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, state);
                                 if (state != AIR && !voidTerrain) {
-                                    section.setBlockState(localX, localY, localZ, state, false);
+                                    if (fill == null || !fill.write(section, localX, localY, localZ, state)) section.setBlockState(localX, localY, localZ, state, false);
                                     fcg$updateHeightmap(oceanFloor, oceanFloorDone, localX, y, localZ, state);
                                     fcg$updateHeightmap(worldSurface, worldSurfaceDone, localX, y, localZ, state);
                                     if (aquifer.shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) {

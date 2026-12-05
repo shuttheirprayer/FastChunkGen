@@ -4,6 +4,7 @@ import com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin;
 import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
 import com.misanthropy.fastchunkgen.base.common.util.ModUtil;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.Config;
+import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
 public class MixinPlugin extends ModuleMixinPlugin {
 
@@ -16,6 +17,9 @@ public class MixinPlugin extends ModuleMixinPlugin {
 
         if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.the_end_biome_cache."))
             return Config.useEndBiomeCache;
+
+        if (mixinClassName.equals("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.fill.MixinPalettedContainerData"))
+            return Config.writeNoiseDirectly;
 
         if (mixinClassName.equals("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.fill.MixinNoiseBasedChunkGenerator"))
             return !ModUtil.isModLoaded("noisium");
@@ -47,6 +51,9 @@ public class MixinPlugin extends ModuleMixinPlugin {
         if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface_fold."))
             return Config.foldSurfaceRules;
 
+        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface_tail."))
+            return Config.skipDeepSurfaceRules;
+
         if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.post_processing_setblock."))
             return Config.skipRedundantPostProcessSetBlock;
 
@@ -58,6 +65,10 @@ public class MixinPlugin extends ModuleMixinPlugin {
 
         if (mixinClassName.equals("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.climate.MixinParameterList"))
             return Config.flatClimateSearch;
+
+        if (mixinClassName.equals("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.climate.MixinRTree"))
+            return Config.flatClimateSearch && (!ModUtil.isModLoaded("collections_of_optimizations")
+                    || ModUtil.getModVersion("collections_of_optimizations").compareTo(new DefaultArtifactVersion("6.0.10")) >= 0);
 
         if (mixinClassName.equals("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.climate.MixinNoiseChunk"))
             return Config.columnClimateCache;

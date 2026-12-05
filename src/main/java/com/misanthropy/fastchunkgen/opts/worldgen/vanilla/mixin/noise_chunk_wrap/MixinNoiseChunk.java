@@ -1,6 +1,7 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.noise_chunk_wrap;
 
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.ColumnMarker;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.MappedHolders;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseChunk;
@@ -8,11 +9,12 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.function.Function;
 
 @Mixin(NoiseChunk.class)
-public abstract class MixinNoiseChunk implements DensityFunction.Visitor {
+public abstract class MixinNoiseChunk implements DensityFunction.Visitor, MappedHolders {
 
     @Shadow
     @Final
@@ -23,6 +25,14 @@ public abstract class MixinNoiseChunk implements DensityFunction.Visitor {
 
     @Unique
     private Function<DensityFunction, DensityFunction> fastchunkgen$wrapNew;
+
+    @Unique
+    private final Map<DensityFunction, DensityFunction> fcg$mappedHolders = new IdentityHashMap<>();
+
+    @Override
+    public Map<DensityFunction, DensityFunction> fcg$mappedHolders() {
+        return this.fcg$mappedHolders;
+    }
 
     /**
      * @author fastchunkgen

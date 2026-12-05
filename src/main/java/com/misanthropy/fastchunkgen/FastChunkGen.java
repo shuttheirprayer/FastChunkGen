@@ -78,7 +78,10 @@ public class FastChunkGen {
                 && ModCompat.raiseChunkyWorkingCount()) {
             LOGGER.info("Chunky detected, raised chunky.maxWorkingCount to 1000 so it keeps all worker threads busy");
         }
-        if (ModCompat.isModernFixProtoChunkReleaseDisabled()) {
+        if (ModCompat.isModernFixOptionDisabled(ModCompat.MODERNFIX_WORLDGEN_ALLOCATION)) {
+            LOGGER.info("Disabled ModernFix mixin.perf.worldgen_allocation, FastChunkGen's own world generation optimizations cover it.");
+        }
+        if (ModCompat.isModernFixOptionDisabled(ModCompat.MODERNFIX_RELEASE_PROTOCHUNKS)) {
             LOGGER.info("Disabled ModernFix mixin.perf.release_protochunks due to compatibility issues.");
         } else if (ModCompat.isModernFixFeatureEnabled("mixin.perf.release_protochunks")
                 && com.misanthropy.fastchunkgen.threading.worldgen.ModuleEntryPoint.enabled) {

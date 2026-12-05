@@ -1,9 +1,13 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
+import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
 import com.misanthropy.fastchunkgen.base.common.util.Log;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface_fold.ISurfaceContext;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.core.Holder;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
@@ -11,6 +15,7 @@ import net.minecraft.world.level.levelgen.placement.CaveSurface;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Predicate;
 
 public final class SurfaceFold {
 
@@ -21,8 +26,10 @@ public final class SurfaceFold {
     private static final int CEILING = 2;
     private static final int PRELIMINARY = 4;
     private static final int MASKS = 8;
+    private static final int BIOME_SLOTS = 8;
     private static final Dead NONE = new Dead(Long.MIN_VALUE, Long.MAX_VALUE);
     private static final Dead ALL = new Dead(Long.MAX_VALUE, Long.MIN_VALUE);
+    private static final boolean BIOME_GATES = !ModCompat.isModernFixFeatureEnabled("mixin.perf.optimize_surface_rules");
     private static volatile boolean off;
 
     private record Dead(long below, long from) {
@@ -76,10 +83,26 @@ public final class SurfaceFold {
                 }
                 skippable |= deadMasks[i] != 0;
             }
-            return new Plan(minY, height, skippable, below, from, deadMasks, depths.floor.toIntArray(), depths.ceiling.toIntArray());
+            return new Plan(minY, height, skippable, below, from, deadMasks, depths.floor.toIntArray(), depths.ceiling.toIntArray(), biomeTests(sources));
         } catch (RuntimeException | LinkageError e) {
             return null;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Predicate<ResourceKey<Biome>>[] biomeTests(List<SurfaceRules.RuleSource> sources) {
+        if (!BIOME_GATES) return null;
+        final Predicate<ResourceKey<Biome>>[] tests = new Predicate[sources.size()];
+        int gated = 0;
+        for (int i = 0; i < tests.length; i++) {
+            final SurfaceRules.RuleSource source = sources.get(i);
+            if (source.getClass() != SurfaceRules.TestRuleSource.class) continue;
+            final SurfaceRules.ConditionSource condition = ((SurfaceRules.TestRuleSource) source).ifTrue();
+            if (condition.getClass() != SurfaceRules.BiomeConditionSource.class) continue;
+            tests[i] = ((SurfaceRules.BiomeConditionSource) condition).biomeNameTest;
+            gated++;
+        }
+        return gated >= 2 ? tests : null;
     }
 
     private static void collect(SurfaceRules.RuleSource source, Depths depths, int depth) {
@@ -199,11 +222,14 @@ public final class SurfaceFold {
         private final boolean preliminaryMatters;
         private final int[] all;
         private final AtomicReferenceArray<int[]> byY;
+        private final Predicate<ResourceKey<Biome>>[] biomeTests;
 
-        private Plan(int minY, int height, boolean skippable, long[] below, long[] from, int[] deadMasks, int[] floor, int[] ceiling) {
+        private Plan(int minY, int height, boolean skippable, long[] below, long[] from, int[] deadMasks, int[] floor, int[] ceiling,
+                     Predicate<ResourceKey<Biome>>[] biomeTests) {
             this.minY = minY;
             this.height = Math.max(height, 0);
-            this.skippable = skippable;
+            this.skippable = skippable || biomeTests != null;
+            this.biomeTests = biomeTests;
             this.below = below;
             this.from = from;
             this.deadMasks = deadMasks;
@@ -216,6 +242,14 @@ public final class SurfaceFold {
             this.all = new int[below.length];
             for (int i = 0; i < this.all.length; i++) this.all[i] = i;
             this.byY = skippable ? new AtomicReferenceArray<>(this.height * MASKS) : null;
+        }
+
+        private boolean[] out(Holder<Biome> biome) {
+            final boolean[] out = new boolean[this.biomeTests.length];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = this.biomeTests[i] != null && !biome.is(this.biomeTests[i]);
+            }
+            return out;
         }
 
         public SurfaceRules.SurfaceRule build(List<SurfaceRules.RuleSource> sources, SurfaceRules.Context context) {
@@ -282,6 +316,11 @@ public final class SurfaceFold {
         private int columnZ = Integer.MIN_VALUE;
         private int floorLimit;
         private int ceilingLimit;
+        private Holder<Biome> lastBiome;
+        private boolean[] lastOut;
+        private Holder<?>[] seenBiomes;
+        private boolean[][] seenOut;
+        private int seenNext;
 
         private Folded(SurfaceRules.SurfaceRule[] rules, Plan plan, SurfaceRules.Context context) {
             this.rules = rules;
@@ -310,10 +349,21 @@ public final class SurfaceFold {
         public BlockState tryApply(int x, int y, int z) {
             if (off) return this.full(x, y, z);
             final int blockY = this.context.fcg$getBlockY();
-            final int[] keep = this.plan.keep(blockY, this.mask(x, z, blockY));
+            final int[] keep = this.plan.byY == null ? this.plan.all : this.plan.keep(blockY, this.mask(x, z, blockY));
             final SurfaceRules.SurfaceRule[] rules = this.rules;
+            final Predicate<ResourceKey<Biome>>[] tests = this.plan.biomeTests;
             BlockState result = null;
-            if (keep.length == rules.length) {
+            if (tests != null) {
+                boolean[] out = null;
+                for (int index : keep) {
+                    if (tests[index] != null) {
+                        if (out == null) out = this.biomeOut();
+                        if (out[index]) continue;
+                    }
+                    result = rules[index].tryApply(x, y, z);
+                    if (result != null) break;
+                }
+            } else if (keep.length == rules.length) {
                 for (SurfaceRules.SurfaceRule rule : rules) {
                     result = rule.tryApply(x, y, z);
                     if (result != null) break;
@@ -334,6 +384,31 @@ public final class SurfaceFold {
                 }
             }
             return result;
+        }
+
+        private boolean[] biomeOut() {
+            final Holder<Biome> biome = this.context.fcg$getBiome().get();
+            if (biome == this.lastBiome) return this.lastOut;
+            if (this.seenBiomes == null) {
+                this.seenBiomes = new Holder<?>[BIOME_SLOTS];
+                this.seenOut = new boolean[BIOME_SLOTS][];
+            }
+            boolean[] out = null;
+            for (int i = 0; i < BIOME_SLOTS; i++) {
+                if (this.seenBiomes[i] == biome) {
+                    out = this.seenOut[i];
+                    break;
+                }
+            }
+            if (out == null) {
+                out = this.plan.out(biome);
+                this.seenBiomes[this.seenNext] = biome;
+                this.seenOut[this.seenNext] = out;
+                this.seenNext = (this.seenNext + 1) % BIOME_SLOTS;
+            }
+            this.lastBiome = biome;
+            this.lastOut = out;
+            return out;
         }
 
         private BlockState full(int x, int y, int z) {

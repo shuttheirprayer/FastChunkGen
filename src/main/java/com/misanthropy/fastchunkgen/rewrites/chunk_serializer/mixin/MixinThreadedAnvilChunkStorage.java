@@ -17,8 +17,11 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.nio.file.Path;
 
@@ -46,12 +49,13 @@ public abstract class MixinThreadedAnvilChunkStorage extends ChunkStorage {
         super(directory, dataFixer, dsync);
     }
 
-    /**
-     * @author Kroppeb
-     * @reason Reduces allocations
-     */
-    @Overwrite()
-    private boolean save(ChunkAccess chunk) {
+    @Inject(method = "save(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z", at = @At("HEAD"), cancellable = true)
+    private void fcg$saveGcFree(ChunkAccess chunk, CallbackInfoReturnable<Boolean> cir) {
+        cir.setReturnValue(this.fcg$writeGcFree(chunk));
+    }
+
+    @Unique
+    private boolean fcg$writeGcFree(ChunkAccess chunk) {
         // [VanillaCopy]
         this.poiManager.flush(chunk.getPos());
         if (!chunk.isUnsaved()) {

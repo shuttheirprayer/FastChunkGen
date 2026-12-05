@@ -15,6 +15,7 @@
     "beardifier.MixinBeardifier",
     "climate.MixinNoiseChunk",
     "climate.MixinParameterList",
+    "climate.MixinRTree",
     "column_noise.MixinNoiseChunk",
     "post_processing.MixinFlowingFluid",
     "post_processing.MixinLevelChunk",
@@ -47,11 +48,13 @@
     "fill.MixinCacheAllInCell",
     "fill.MixinNoiseBasedChunkGenerator",
     "fill.MixinNoiseChunk",
+    "fill.MixinPalettedContainerData",
     "interpolator_slices.MixinNoiseChunk",
     "interpolator_slices.MixinNoiseInterpolator",
     "noise_chunk_wrap.MixinNoiseChunk",
     "shared_noise.MixinNoiseChunk",
     "surface.IBiomeManager",
+    "surface.MixinBiomeCondition",
     "surface.MixinProtoChunk",
     "surface.MixinSurfaceColumn",
     "surface.MixinSurfaceSystem",
@@ -59,6 +62,9 @@
     "surface_fold.MixinSequenceRuleSource",
     "surface_rules.ISurfaceRulesContext",
     "surface_rules.MixinSurfaceSystem",
+    "surface_tail.ILinearPalette",
+    "surface_tail.ISurfaceTailContext",
+    "surface_tail.MixinSurfaceSystem",
     "the_end_biome_cache.MixinTheEndBiomeSource"
   ]
 }

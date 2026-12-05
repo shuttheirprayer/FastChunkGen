@@ -10,4 +10,7 @@ public interface IBiomeManager {
     @Accessor("noiseBiomeSource")
     BiomeManager.NoiseBiomeSource fcg$getNoiseBiomeSource();
 
+    @Accessor("biomeZoomSeed")
+    long fcg$getBiomeZoomSeed();
+
 }

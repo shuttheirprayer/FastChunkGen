@@ -60,6 +60,16 @@ public class Config {
             .comment("Skip surface rules whose only guard is a fixed height range (bedrock, deepslate, roofs) instead of testing them at every block. Checked against the full rule list now and then, and switched off for good if it ever differs.")
             .getBoolean(true, false);
 
+    public static final boolean writeNoiseDirectly = new ConfigSystem.ConfigAccessor()
+            .key("vanillaWorldGenOptimizations.writeNoiseDirectly")
+            .comment("Write the stone, water and lava of new chunks straight into the chunk section instead of one block at a time. Same blocks.")
+            .getBoolean(true, false);
+
+    public static final boolean skipDeepSurfaceRules = new ConfigSystem.ConfigAccessor()
+            .key("vanillaWorldGenOptimizations.skipDeepSurfaceRules")
+            .comment("Below the surface, where the surface rules only depend on height (deepslate, bedrock), apply them directly instead of tracking stone depth block by block. Checked against the full rules now and then, and switched off for good if it ever differs.")
+            .getBoolean(true, false);
+
     public static final boolean flatClimateSearch = new ConfigSystem.ConfigAccessor()
             .key("vanillaWorldGenOptimizations.flatClimateSearch")
             .comment("Faster biome parameter lookup with the same results.")

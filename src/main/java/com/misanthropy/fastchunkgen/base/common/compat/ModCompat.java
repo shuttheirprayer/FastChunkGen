@@ -10,6 +10,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class ModCompat {
 
@@ -22,8 +24,9 @@ public class ModCompat {
     private static Properties modernFixMixins;
 
     public static final String MODERNFIX_RELEASE_PROTOCHUNKS = "mixin.perf.release_protochunks";
+    public static final String MODERNFIX_WORLDGEN_ALLOCATION = "mixin.perf.worldgen_allocation";
 
-    private static boolean modernFixProtoChunkReleaseDisabled;
+    private static final Set<String> modernFixDisabled = ConcurrentHashMap.newKeySet();
 
     public static boolean isLithiumFamilyPresent() {
         if (lithiumFamily == null) {
@@ -65,21 +68,25 @@ public class ModCompat {
         return modernFixMixins;
     }
 
-    public static void disableModernFixProtoChunkRelease() {
-        if (!isModernFixPresent() || !isModernFixFeatureEnabled(MODERNFIX_RELEASE_PROTOCHUNKS)) return;
+    public static void disableModernFixOption(String key) {
+        if (!isModernFixPresent() || !isModernFixFeatureEnabled(key)) return;
         try {
-            System.setProperty("modernfix.config." + MODERNFIX_RELEASE_PROTOCHUNKS, "false");
+            System.setProperty("modernfix.config." + key, "false");
             final Class<?> plugin = Class.forName("org.embeddedt.modernfix.core.ModernFixMixinPlugin", false, ModCompat.class.getClassLoader());
             final Object instance = plugin.getField("instance").get(null);
             if (instance != null) {
                 final Object config = plugin.getField("config").get(instance);
-                final Object option = ((Map<?, ?>) config.getClass().getMethod("getOptionMap").invoke(config)).get(MODERNFIX_RELEASE_PROTOCHUNKS);
+                final Object option = ((Map<?, ?>) config.getClass().getMethod("getOptionMap").invoke(config)).get(key);
                 option.getClass().getMethod("addModOverride", Object.class, String.class).invoke(option, false, "fastchunkgen");
             }
-            modernFixProtoChunkReleaseDisabled = true;
+            modernFixDisabled.add(key);
         } catch (Throwable t) {
-            LOGGER.warn("Could not disable ModernFix {}", MODERNFIX_RELEASE_PROTOCHUNKS, t);
+            LOGGER.warn("Could not disable ModernFix {}", key, t);
         }
+    }
+
+    public static boolean isModernFixOptionDisabled(String key) {
+        return modernFixDisabled.contains(key);
     }
 
     public static final String CHUNKY_MAX_WORKING_COUNT = "chunky.maxWorkingCount";
@@ -91,13 +98,9 @@ public class ModCompat {
         return true;
     }
 
-    public static boolean isModernFixProtoChunkReleaseDisabled() {
-        return modernFixProtoChunkReleaseDisabled;
-    }
-
     public static boolean isModernFixFeatureEnabled(String key) {
         if (!isModernFixPresent()) return false;
-        if (modernFixProtoChunkReleaseDisabled && key.equals(MODERNFIX_RELEASE_PROTOCHUNKS)) return false;
+        if (modernFixDisabled.contains(key)) return false;
         final String value = modernFixMixins().getProperty(key);
         return value == null || !value.equalsIgnoreCase("false");
     }
