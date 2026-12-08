@@ -7,18 +7,18 @@ import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-
 /**
  * Not thread safe.
  */
 public class NeighborLockingManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("NeighborLockingManager");
+    private static final ReferenceArraySet<Runnable> NO_LISTENERS = new ReferenceArraySet<>(0);
 
     private final SimpleObjectPool<ReferenceArraySet<Runnable>> pool = new SimpleObjectPool<>(
-            pool -> new ReferenceArraySet<>(16),
+            pool -> new ReferenceArraySet<>(4),
             ReferenceArraySet::clear,
-            1024
+            256
     );
     private final Long2ReferenceOpenHashMap<ReferenceArraySet<Runnable>> activeLocks = new Long2ReferenceOpenHashMap<>();
 
@@ -27,27 +27,30 @@ public class NeighborLockingManager {
     }
 
     public void acquireLock(long pos) {
-        if (isLocked(pos)) throw new IllegalStateException("Already locked");
-        activeLocks.put(pos, pool.alloc());
+        if (activeLocks.putIfAbsent(pos, NO_LISTENERS) != null) throw new IllegalStateException("Already locked");
     }
 
     public void releaseLock(long pos) {
         final ReferenceArraySet<Runnable> runnables = activeLocks.remove(pos);
         if (runnables == null) throw new IllegalStateException("Not locked");
+        if (runnables == NO_LISTENERS) return;
         for (Runnable runnable : runnables) {
             try {
                 runnable.run();
             } catch (Throwable t) {
-                LOGGER.error("Failed to notify lock release at chunk %s".formatted(new ChunkPos(pos)), t);
+                LOGGER.error("Failed to notify lock release at chunk {}", new ChunkPos(pos), t);
             }
         }
-        runnables.clear();
         pool.release(runnables);
     }
 
     public void addReleaseListener(long pos, Runnable runnable) {
-        final ReferenceArraySet<Runnable> runnables = activeLocks.get(pos);
+        ReferenceArraySet<Runnable> runnables = activeLocks.get(pos);
         if (runnables == null) throw new IllegalStateException("Not locked");
+        if (runnables == NO_LISTENERS) {
+            runnables = pool.alloc();
+            activeLocks.put(pos, runnables);
+        }
         runnables.add(runnable);
     }
 

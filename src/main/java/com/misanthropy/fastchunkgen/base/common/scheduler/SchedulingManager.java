@@ -1,6 +1,9 @@
 package com.misanthropy.fastchunkgen.base.common.scheduler;
 
 import com.misanthropy.fastchunkgen.base.common.structs.DynamicPriorityQueue;
+import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2IntMaps;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
@@ -25,6 +28,9 @@ public class SchedulingManager {
     private final AtomicInteger scheduledCount = new AtomicInteger(0);
     private final AtomicBoolean scheduled = new AtomicBoolean(false);
     private ChunkPos currentSyncLoad = null;
+    private final Long2IntLinkedOpenHashMap pendingLevels = new Long2IntLinkedOpenHashMap();
+    private Thread levelBatchThread = null;
+    private int levelBatchDepth = 0;
 
     private final Executor executor;
     private final int maxScheduled;
@@ -39,6 +45,7 @@ public class SchedulingManager {
     }
 
     private void submitGuarded(Runnable runnable) {
+        if (Thread.currentThread() == this.levelBatchThread) flushPendingLevels();
         this.executor.execute(() -> {
             try {
                 runnable.run();
@@ -62,15 +69,58 @@ public class SchedulingManager {
     }
 
     public void updatePriorityFromLevel(long pos, int level) {
-        submitGuarded(() -> {
-            if (prioritiesFromLevel.get(pos) == level) return;
-            if (level < MAX_LEVEL) {
-                prioritiesFromLevel.put(pos, level);
-            } else {
-                prioritiesFromLevel.remove(pos);
+        if (Thread.currentThread() == this.levelBatchThread) {
+            this.pendingLevels.put(pos, level);
+            return;
+        }
+        submitGuarded(() -> applyLevel(pos, level));
+    }
+
+    public void beginLevelBatch() {
+        this.levelBatchThread = Thread.currentThread();
+        this.levelBatchDepth++;
+    }
+
+    public void endLevelBatch() {
+        if (--this.levelBatchDepth != 0) return;
+        try {
+            flushPendingLevels();
+        } finally {
+            this.levelBatchThread = null;
+        }
+    }
+
+    private void flushPendingLevels() {
+        final int size = this.pendingLevels.size();
+        if (size == 0) return;
+        final long[] positions = new long[size];
+        final int[] levels = new int[size];
+        int i = 0;
+        for (Long2IntMap.Entry entry : Long2IntMaps.fastIterable(this.pendingLevels)) {
+            positions[i] = entry.getLongKey();
+            levels[i] = entry.getIntValue();
+            i++;
+        }
+        this.pendingLevels.clear();
+        this.executor.execute(() -> {
+            for (int j = 0; j < size; j++) {
+                try {
+                    applyLevel(positions[j], levels[j]);
+                } catch (Throwable t) {
+                    LOGGER.error("Error while updating chunk priority at {}", new ChunkPos(positions[j]), t);
+                }
             }
-            updatePriorityInternal(pos);
         });
+    }
+
+    private void applyLevel(long pos, int level) {
+        if (prioritiesFromLevel.get(pos) == level) return;
+        if (level < MAX_LEVEL) {
+            prioritiesFromLevel.put(pos, level);
+        } else {
+            prioritiesFromLevel.remove(pos);
+        }
+        updatePriorityInternal(pos);
     }
 
     private void updatePriorityInternal(long pos) {

@@ -55,6 +55,9 @@ public class FastChunkGen {
         }
         TheMod.init();
         MinecraftForge.EVENT_BUS.addListener(BiomeSourceWarmup::onLevelLoad);
+        if (ModCompat.isBetterChunkLoadingPresent()) {
+            MinecraftForge.EVENT_BUS.addListener(ModCompat::dropStaleBetterChunkLoadingQueue);
+        }
         ConfigSystem.flushConfig();
         reportCompat();
         com.misanthropy.fastchunkgen.client.ClientSetup.init();

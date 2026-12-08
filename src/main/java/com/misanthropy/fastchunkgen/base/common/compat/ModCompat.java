@@ -1,13 +1,16 @@
 package com.misanthropy.fastchunkgen.base.common.compat;
 
 import com.misanthropy.fastchunkgen.base.common.util.ModUtil;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -96,6 +99,33 @@ public class ModCompat {
         if (System.getProperty(CHUNKY_MAX_WORKING_COUNT) != null) return false;
         System.setProperty(CHUNKY_MAX_WORKING_COUNT, "1000");
         return true;
+    }
+
+    public static boolean isBetterChunkLoadingPresent() {
+        return ModUtil.isModLoaded("betterchunkloading");
+    }
+
+    public static void dropStaleBetterChunkLoadingQueue(ServerAboutToStartEvent event) {
+        try {
+            final Class<?> handler = Class.forName("com.betterchunkloading.event.EventHandler", true, ModCompat.class.getClassLoader());
+            int dropped = 0;
+            for (String name : new String[]{"toadd", "delayedLoading", "delayedLoadingMap"}) {
+                final Field field = handler.getDeclaredField(name);
+                field.setAccessible(true);
+                final Object value = field.get(null);
+                if (value instanceof Collection<?> collection) {
+                    dropped += collection.size();
+                    collection.clear();
+                } else if (value instanceof Map<?, ?> map) {
+                    map.clear();
+                }
+            }
+            if (dropped > 0) {
+                LOGGER.info("Dropped {} Better Chunk Loading entries left over from the previous world", dropped);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("Could not clear Better Chunk Loading's chunk queue", t);
+        }
     }
 
     public static boolean isModernFixFeatureEnabled(String key) {
