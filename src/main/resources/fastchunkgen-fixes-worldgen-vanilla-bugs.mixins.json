@@ -5,6 +5,7 @@
   "plugin": "com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin",
   "refmap": "fastchunkgen.refmap.json",
   "mixins": [
+    "beehive_decorator_without_logs.MixinBeehiveDecorator",
     "incorrect_required_status_for_generation_in_structure_references_status.MixinChunkStatus"
   ]
 }
