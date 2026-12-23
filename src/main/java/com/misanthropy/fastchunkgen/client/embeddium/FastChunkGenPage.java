@@ -41,7 +41,6 @@ public class FastChunkGenPage extends OptionPage {
                 .add(OptionFactory.bool("ioSystem.async", true))
                 .add(OptionFactory.bool("ioSystem.replaceImpl", defaultParallelism >= 2))
                 .add(OptionFactory.bool("ioSystem.optimizations", true))
-                .add(OptionFactory.bool("ioSystem.serializeBlockEntitiesOnMainThread", true))
                 .add(OptionFactory.bool("ioSystem.fireForgeChunkDataEvents", true))
                 .add(OptionFactory.bool("ioSystem.forgeChunkDataEventsOnMainThread", true))
                 .build());

@@ -1,19 +1,18 @@
 package com.misanthropy.fastchunkgen.rewrites.chunkio.common;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import com.ibm.asyncutil.util.Either;
 import com.misanthropy.fastchunkgen.base.common.GlobalExecutors;
 import com.misanthropy.fastchunkgen.base.common.structs.RawByteArrayOutputStream;
 import com.misanthropy.fastchunkgen.base.common.util.RegionFileUtil;
-import com.misanthropy.fastchunkgen.base.common.util.SneakyThrow;
 import com.misanthropy.fastchunkgen.base.mixin.access.IRegionBasedStorage;
 import com.misanthropy.fastchunkgen.base.mixin.access.IRegionFile;
 import com.misanthropy.fastchunkgen.opts.chunkio.common.ConfigConstants;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StreamTagVisitor;
+import net.minecraft.util.ExceptionCollector;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionFileStorage;
@@ -25,13 +24,24 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
-import java.util.function.Function;
 
 public class C2MEStorageThread extends Thread {
 
@@ -39,129 +49,83 @@ public class C2MEStorageThread extends Thread {
 
     private static final AtomicLong SERIAL = new AtomicLong(0);
 
-    private static final boolean DEBUG = Boolean.getBoolean("fastchunkgen.chunkio.debug");
-
-    private static final int SPIN_ITERATIONS = 200;
-
-    private static final long SPIN_PARK_NANOS = 50_000L;
-
     private static final AtomicLong ENCODER_SERIAL = new AtomicLong(0);
 
-    private static final ExecutorService ENCODER = Executors.newFixedThreadPool(Math.max(1, Math.min(2, GlobalExecutors.GLOBAL_EXECUTOR_PARALLELISM / 4)), runnable -> {
-        Thread thread = new Thread(runnable, "FastChunkGen Chunk Encoder #%d".formatted(ENCODER_SERIAL.incrementAndGet()));
-        thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
-        return thread;
-    });
+    private static final int BACKGROUND_ENCODES = Math.max(1, Math.min(2, GlobalExecutors.GLOBAL_EXECUTOR_PARALLELISM / 4));
 
-    private volatile boolean bulkWrite = false;
+    private static final int LONG_BACKLOG_ENCODES = Math.max(2, GlobalExecutors.GLOBAL_EXECUTOR_PARALLELISM / 2);
 
-    private final AtomicBoolean closing = new AtomicBoolean(false);
-    private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
+    private static final int FLUSH_ENCODES = GlobalExecutors.GLOBAL_EXECUTOR_PARALLELISM * 2;
+
+    private static final int LONG_BACKLOG = 1024;
+
+    private static final long FIRST_RETRY_MILLIS = 500L;
+
+    private static final long LAST_RETRY_MILLIS = 60_000L;
+
+    private static final int CLOSING_ATTEMPTS = 5;
+
+    private static final ExecutorService ENCODER = createEncoder();
 
     private final RegionFileStorage storage;
-    private final Long2ReferenceLinkedOpenHashMap<Either<CompoundTag, byte[]>> writeBacklog = new Long2ReferenceLinkedOpenHashMap<>();
-    private final Long2ReferenceLinkedOpenHashMap<Either<CompoundTag, byte[]>> cache = new Long2ReferenceLinkedOpenHashMap<>();
-    private final ConcurrentLinkedQueue<ReadRequest> pendingReadRequests = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<WriteRequest> pendingWriteRequests = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<Runnable> pendingTasks = new ConcurrentLinkedQueue<>();
-    private final Executor executor = command -> {
-        if (Thread.currentThread() == this) {
-            command.run();
-        } else {
-            pendingTasks.add(command);
-            this.wakeUp();
-        }
-    };
-    private int inFlightWrites = 0;
-    private final Long2ObjectOpenHashMap<ObjectArrayList<CompletableFuture<Void>>> writeCompletions = new Long2ObjectOpenHashMap<>();
-    private static final Either<CompoundTag, byte[]> CACHE_MISS = Either.right(new byte[0]);
-    private final Object sync = new Object();
-    private volatile boolean waiting = false;
+    private final boolean smallEntries;
+    private final Queue<Request> requests = new ConcurrentLinkedQueue<>();
+    private final Long2ObjectLinkedOpenHashMap<PendingWrite> pendingWrites = new Long2ObjectLinkedOpenHashMap<>();
+    private final ArrayDeque<PendingWrite> backlog = new ArrayDeque<>();
+    private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
+    private volatile boolean closing = false;
+    private volatile boolean closed = false;
+    private int encodes = 0;
+    private int flushes = 0;
 
     public C2MEStorageThread(Path directory, boolean dsync, String name) {
         this.storage = new RegionFileStorage(directory, dsync);
-        this.setName("FastChunkGen Storage #%d".formatted(SERIAL.incrementAndGet()));
+        this.smallEntries = "poi".equals(name);
+        this.setName("FastChunkGen Storage #%d (%s)".formatted(SERIAL.incrementAndGet(), name));
         this.setDaemon(true);
         this.setUncaughtExceptionHandler((t, e) -> LOGGER.error("Thread %s died".formatted(t), e));
         this.start();
     }
 
+    private static ExecutorService createEncoder() {
+        final int threads = GlobalExecutors.GLOBAL_EXECUTOR_PARALLELISM;
+        final ThreadPoolExecutor encoder = new ThreadPoolExecutor(threads, threads, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
+            Thread thread = new Thread(runnable, "FastChunkGen Chunk Encoder #%d".formatted(ENCODER_SERIAL.incrementAndGet()));
+            thread.setDaemon(true);
+            thread.setPriority(Thread.MIN_PRIORITY);
+            return thread;
+        });
+        encoder.allowCoreThreadTimeOut(true);
+        return encoder;
+    }
+
     @Override
     public void run() {
-        main_loop:
+        int closingAttempts = 0;
         while (true) {
-            boolean hasWork = false;
-            hasWork |= pollTasksSafely();
-
-            if (!hasWork) {
-                if (this.closing.get()) {
-                    try {
-                        flush0(false);
-                    } catch (Throwable t) {
-                        LOGGER.error("Error flushing storage on close", t);
-                    }
-                    try {
-                        closeRegionFiles();
-                    } catch (Throwable t) {
-                        LOGGER.error("Error closing storage", t);
-                    }
-                    failRemainingRequests();
-                    this.closeFuture.complete(null);
-                    break;
-                } else {
-                    // attempt to spin-wait before sleeping
-                    if (!pollTasksSafely()) {
-                        Thread.interrupted(); // clear interrupt flag
-                        for (int i = 0; i < SPIN_ITERATIONS; i ++) {
-                            if (pollTasksSafely() || this.closing.get()) continue main_loop;
-                            LockSupport.parkNanos("Spin-waiting for tasks", SPIN_PARK_NANOS);
-                        }
-                    }
-                    synchronized (sync) {
-                        this.waiting = true;
-                        try {
-                            if (this.hasPendingTasks() || this.closing.get()) continue main_loop;
-                            sync.wait();
-                        } catch (InterruptedException ignored) {
-                        } finally {
-                            this.waiting = false;
-                        }
-                    }
-                }
+            final boolean lastRequestsIn = this.closing;
+            if (handleRequests() | startEncodes()) continue;
+            if (lastRequestsIn && this.encodes == 0) {
+                if (this.pendingWrites.isEmpty() || closingAttempts == CLOSING_ATTEMPTS) break;
+                if (closingAttempts++ > 0) Uninterruptibles.sleepUninterruptibly(FIRST_RETRY_MILLIS, TimeUnit.MILLISECONDS);
+                this.pendingWrites.values().forEach(this::queueWrite);
+                continue;
             }
+            LockSupport.park(this);
+            Thread.interrupted();
         }
-        LOGGER.info("Storage thread {} stopped", this);
-    }
-
-    private boolean pollTasksSafely() {
+        this.closed = true;
+        rejectRequests();
+        for (PendingWrite write : this.pendingWrites.values()) {
+            LOGGER.error("Chunk {} could not be written before the storage closed, its latest changes are lost", new ChunkPos(write.pos));
+        }
         try {
-            return pollTasks();
+            eachRegionFile(RegionFile::close);
         } catch (Throwable t) {
-            LOGGER.error("Error while processing storage tasks", t);
-            return false;
+            LOGGER.error("Error closing storage", t);
         }
-    }
-
-    private boolean pollTasks() {
-        boolean hasWork = false;
-        hasWork = handleTasks() || hasWork;
-        hasWork = handlePendingWrites() || hasWork;
-        hasWork = handlePendingReads() || hasWork;
-        hasWork = writeBacklog() || hasWork;
-        return hasWork;
-    }
-
-    private boolean hasPendingTasks() {
-        return !this.pendingTasks.isEmpty() || !this.pendingReadRequests.isEmpty() || !this.pendingWriteRequests.isEmpty() || !this.writeBacklog.isEmpty();
-    }
-
-    private void wakeUp() {
-        LockSupport.unpark(this);
-        if (!this.waiting) return;
-        synchronized (sync) {
-            sync.notifyAll();
-        }
+        this.closeFuture.complete(null);
+        LOGGER.info("Storage thread {} stopped", this);
     }
 
     /**
@@ -170,24 +134,10 @@ public class C2MEStorageThread extends Thread {
      * @param scanner if null then ignored, if non-null then used and produce null future
      * @return future
      */
-    public CompletableFuture<CompoundTag> getChunkData(long pos, StreamTagVisitor scanner) {
+    public CompletableFuture<CompoundTag> getChunkData(long pos, @Nullable StreamTagVisitor scanner) {
         final CompletableFuture<CompoundTag> future = new CompletableFuture<>();
-        if (this.closing.get()) {
-            future.completeExceptionally(new CancellationException());
-            return future.thenApply(Function.identity());
-        }
-        this.pendingReadRequests.add(new ReadRequest(pos, future, scanner));
-        this.wakeUp();
-        if (DEBUG) {
-            future.thenApply(Function.identity()).orTimeout(60, TimeUnit.SECONDS).exceptionally(throwable -> {
-                if (throwable instanceof TimeoutException) {
-                    LOGGER.warn("Chunk read at {} took longer than a minute", new ChunkPos(pos));
-                }
-                return null;
-            });
-        }
-        return future
-                .thenApply(Function.identity());
+        submit(future, () -> read(pos, scanner, future));
+        return future;
     }
 
     public CompletableFuture<Void> setChunkData(long pos, @Nullable CompoundTag nbt) {
@@ -200,326 +150,244 @@ public class C2MEStorageThread extends Thread {
 
     private CompletableFuture<Void> setChunkData0(long pos, @Nullable Either<CompoundTag, byte[]> data) {
         final CompletableFuture<Void> future = new CompletableFuture<>();
-        if (this.closing.get()) {
-            future.completeExceptionally(new CancellationException("Storage is closing, write for %s dropped".formatted(new ChunkPos(pos))));
-            return future;
-        }
-        this.pendingWriteRequests.add(new WriteRequest(pos, data, future));
-        this.wakeUp();
+        submit(future, () -> {
+            final PendingWrite write = this.pendingWrites.computeIfAbsent(pos, PendingWrite::new);
+            write.data = data;
+            write.version++;
+            write.failures = 0;
+            write.waiters.add(future);
+            queueWrite(write);
+        });
         return future;
     }
 
     public CompletableFuture<Void> flush(boolean sync) {
-        if (this.closeFuture.isDone()) return this.closeFuture.thenApply(Function.identity());
-        return CompletableFuture.runAsync(() -> flush0(sync), this.executor);
+        if (this.closed) return CompletableFuture.completedFuture(null);
+        final CompletableFuture<Void> future = new CompletableFuture<>();
+        submit(future, () -> {
+            this.flushes++;
+            final List<CompletableFuture<Void>> attempts = new ArrayList<>(this.pendingWrites.size());
+            for (PendingWrite write : this.pendingWrites.values()) {
+                final CompletableFuture<Void> attempt = new CompletableFuture<>();
+                write.waiters.add(attempt);
+                attempts.add(attempt);
+                queueWrite(write);
+            }
+            CompletableFuture.allOf(attempts.toArray(CompletableFuture[]::new)).whenComplete((unused, throwable) -> submit(future, () -> {
+                this.flushes--;
+                if (sync) eachRegionFile(RegionFile::flush);
+                future.complete(null);
+            }));
+        });
+        return future;
     }
 
-    private void flush0(boolean sync) {
-        this.bulkWrite = true;
-        try {
-            while (true) {
-                if (handleTasks()) continue;
-                if (handlePendingReads()) continue;
-                if (handlePendingWrites()) continue;
-                if (writeBacklog()) continue;
+    public CompletableFuture<Void> close() {
+        this.closing = true;
+        LockSupport.unpark(this);
+        return this.closeFuture.thenApply(unused -> null);
+    }
 
-                break;
-            }
-            flushBacklog();
-        } finally {
-            this.bulkWrite = false;
+    private void submit(CompletableFuture<?> future, Action action) {
+        this.requests.add(new Request(future, action));
+        if (this.closed) rejectRequests();
+        else LockSupport.unpark(this);
+    }
+
+    private void rejectRequests() {
+        Request request;
+        while ((request = this.requests.poll()) != null) {
+            request.future.completeExceptionally(new CancellationException("Storage is closed"));
         }
-        if (sync) {
+    }
+
+    private boolean handleRequests() {
+        boolean hasWork = false;
+        Request request;
+        while ((request = this.requests.poll()) != null) {
+            hasWork = true;
             try {
-                forceRegionFiles();
+                request.action.run();
             } catch (Throwable t) {
-                throw new RuntimeException("Error flushing storage", t);
+                LOGGER.error("Error while processing a storage request", t);
+                request.future.completeExceptionally(t);
             }
+            startEncodes();
+        }
+        return hasWork;
+    }
+
+    private void read(long pos, @Nullable StreamTagVisitor scanner, CompletableFuture<CompoundTag> future) throws IOException {
+        final PendingWrite write = this.pendingWrites.get(pos);
+        if (write != null) {
+            final Either<CompoundTag, byte[]> data = write.data;
+            if (data == null) future.complete(null);
+            else decode(future, () -> data.isLeft() ? copy(data.left().get(), scanner) : parse(new ByteArrayInputStream(data.right().get()), scanner));
+            return;
+        }
+        final ChunkPos chunkPos = new ChunkPos(pos);
+        final RegionFile regionFile = RegionFileUtil.getRegionFile(this.storage, chunkPos, false);
+        final DataInputStream input = regionFile != null ? regionFile.getChunkDataInputStream(chunkPos) : null;
+        if (input == null) future.complete(null);
+        else decode(future, () -> parse(input, scanner));
+    }
+
+    private void decode(CompletableFuture<CompoundTag> future, Callable<CompoundTag> decoder) {
+        final Runnable task = () -> {
+            try {
+                future.complete(decoder.call());
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            }
+        };
+        if (this.smallEntries || this.requests.isEmpty()) task.run();
+        else GlobalExecutors.executor.execute(task);
+    }
+
+    @Nullable
+    private static CompoundTag copy(CompoundTag nbt, @Nullable StreamTagVisitor scanner) {
+        if (scanner == null) return nbt.copy();
+        nbt.acceptAsRoot(scanner);
+        return null;
+    }
+
+    @Nullable
+    private static CompoundTag parse(InputStream input, @Nullable StreamTagVisitor scanner) throws IOException {
+        try (DataInputStream dataInput = input instanceof DataInputStream data ? data : new DataInputStream(input)) {
+            if (scanner == null) return NbtIo.read(dataInput);
+            NbtIo.parse(dataInput, scanner);
+            return null;
         }
     }
 
-    private void forceRegionFiles() throws IOException {
-        eachRegionFile(RegionFile::flush);
+    private void queueWrite(PendingWrite write) {
+        if (write.queued) return;
+        write.queued = true;
+        this.backlog.add(write);
     }
 
-    private void closeRegionFiles() throws IOException {
-        eachRegionFile(RegionFile::close);
+    private boolean startEncodes() {
+        boolean hasWork = false;
+        while (!this.backlog.isEmpty() && this.encodes < allowedEncodes()) {
+            final PendingWrite write = this.backlog.poll();
+            write.queued = false;
+            if (this.pendingWrites.get(write.pos) != write) continue;
+            hasWork = true;
+            this.encodes++;
+            final int version = write.version;
+            final Either<CompoundTag, byte[]> data = write.data;
+            try {
+                CompletableFuture.supplyAsync(() -> encode(data), ENCODER).whenComplete((encoded, throwable) ->
+                        submit(new CompletableFuture<>(), () -> finishWrite(write, version, encoded, throwable)));
+            } catch (Throwable t) {
+                finishWrite(write, version, null, t);
+            }
+        }
+        return hasWork;
+    }
+
+    private int allowedEncodes() {
+        if (this.flushes > 0 || this.closing) return FLUSH_ENCODES;
+        return this.backlog.size() > LONG_BACKLOG ? LONG_BACKLOG_ENCODES : BACKGROUND_ENCODES;
+    }
+
+    @Nullable
+    private static ByteBuffer encode(@Nullable Either<CompoundTag, byte[]> data) {
+        if (data == null) return null;
+        final RawByteArrayOutputStream out = compress(data);
+        final ByteBuffer byteBuffer = out.asByteBuffer();
+        // TODO [VanillaCopy] RegionFile.ChunkBuffer
+        byteBuffer.putInt(0, out.size() - 5 + 1);
+        return byteBuffer;
+    }
+
+    private static RawByteArrayOutputStream compress(Either<CompoundTag, byte[]> data) {
+        final RawByteArrayOutputStream out = new RawByteArrayOutputStream(8096);
+        // TODO [VanillaCopy] RegionFile.ChunkBuffer
+        out.write(0);
+        out.write(0);
+        out.write(0);
+        out.write(0);
+        out.write(ConfigConstants.CHUNK_STREAM_VERSION.getId());
+        try (DataOutputStream dataOutputStream = new DataOutputStream(ConfigConstants.CHUNK_STREAM_VERSION.wrap(out))) {
+            if (data.isLeft()) NbtIo.write(data.left().get(), dataOutputStream);
+            else dataOutputStream.write(data.right().get());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out;
+    }
+
+    private void finishWrite(PendingWrite write, int version, @Nullable ByteBuffer encoded, @Nullable Throwable failure) {
+        this.encodes--;
+        if (write.version != version || this.pendingWrites.get(write.pos) != write) return;
+        Throwable error = failure;
+        if (error == null) {
+            try {
+                writeToDisk(new ChunkPos(write.pos), encoded);
+                this.pendingWrites.remove(write.pos);
+            } catch (Throwable t) {
+                error = t;
+            }
+        }
+        final List<CompletableFuture<Void>> waiters = write.waiters;
+        write.waiters = new ArrayList<>(1);
+        if (error == null) {
+            for (CompletableFuture<Void> waiter : waiters) waiter.complete(null);
+            return;
+        }
+        final long delay = Math.min(FIRST_RETRY_MILLIS << Math.min(write.failures++, 16), LAST_RETRY_MILLIS);
+        LOGGER.error("Error writing chunk {}, trying again in {} ms", new ChunkPos(write.pos), delay, error);
+        CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS).execute(() -> submit(new CompletableFuture<>(), () -> {
+            if (this.pendingWrites.get(write.pos) == write) queueWrite(write);
+        }));
+        for (CompletableFuture<Void> waiter : waiters) waiter.completeExceptionally(error);
+    }
+
+    private void writeToDisk(ChunkPos pos, @Nullable ByteBuffer encoded) throws IOException {
+        final RegionFile regionFile = RegionFileUtil.getRegionFile(this.storage, pos, encoded != null);
+        if (encoded != null) ((IRegionFile) regionFile).invokeWriteChunk(pos, encoded);
+        else if (regionFile != null) regionFile.clear(pos);
     }
 
     private void eachRegionFile(RegionFileAction action) throws IOException {
-        java.util.List<RegionFile> files = new java.util.ArrayList<>(((IRegionBasedStorage) (Object) this.storage).getRegionCache().values());
-        if (files.isEmpty()) return;
-        java.util.concurrent.ConcurrentLinkedQueue<IOException> failures = new java.util.concurrent.ConcurrentLinkedQueue<>();
-        if (files.size() == 1) {
+        final ExceptionCollector<IOException> failures = new ExceptionCollector<>();
+        final List<RegionFile> files = List.copyOf(((IRegionBasedStorage) (Object) this.storage).getRegionCache().values());
+        files.parallelStream().forEach(file -> {
             try {
-                action.run(files.get(0));
-            } catch (Throwable e) {
-                failures.add(e instanceof IOException io ? io : new IOException(e));
-            }
-        } else {
-            files.parallelStream().forEach(file -> {
-                try {
-                    action.run(file);
-                } catch (Throwable e) {
-                    failures.add(e instanceof IOException io ? io : new IOException(e));
+                action.run(file);
+            } catch (Throwable t) {
+                synchronized (failures) {
+                    failures.add(t instanceof IOException io ? io : new IOException(t));
                 }
-            });
-        }
-        IOException first = failures.poll();
-        if (first != null) {
-            IOException next;
-            while ((next = failures.poll()) != null) first.addSuppressed(next);
-            throw first;
-        }
+            }
+        });
+        failures.throwIfPresent();
     }
 
     private interface RegionFileAction {
         void run(RegionFile file) throws IOException;
     }
 
-    public CompletableFuture<Void> close() {
-        this.closing.set(true);
-        this.wakeUp();
-        return this.closeFuture.thenApply(Function.identity());
+    private interface Action {
+        void run() throws IOException;
     }
 
-    private void failRemainingRequests() {
-        ReadRequest readRequest;
-        while ((readRequest = this.pendingReadRequests.poll()) != null) {
-            readRequest.future.completeExceptionally(new CancellationException("Storage closed before read completed"));
-        }
-        WriteRequest writeRequest;
-        while ((writeRequest = this.pendingWriteRequests.poll()) != null) {
-            LOGGER.error("Chunk {} was queued for writing after storage close, data is lost", new ChunkPos(writeRequest.pos));
-            writeRequest.future.completeExceptionally(new CancellationException("Storage closed before write completed"));
-        }
-        for (long pos : this.writeCompletions.keySet().toLongArray()) {
-            LOGGER.error("Chunk {} was still pending when storage closed, data is lost", new ChunkPos(pos));
-            completeWriteFutures(pos, new CancellationException("Storage closed before write completed"));
-        }
+    private record Request(CompletableFuture<?> future, Action action) {
     }
 
-    private boolean handleTasks() {
-        boolean hasWork = false;
-        Runnable runnable;
-        while ((runnable = this.pendingTasks.poll()) != null) {
-            hasWork = true;
-            try {
-                runnable.run();
-            } catch (Throwable t) {
-                LOGGER.error("Error while executing task", t);
-            }
+    private static final class PendingWrite {
+        private final long pos;
+        @Nullable
+        private Either<CompoundTag, byte[]> data;
+        private int version;
+        private int failures;
+        private boolean queued;
+        private List<CompletableFuture<Void>> waiters = new ArrayList<>(1);
+
+        private PendingWrite(long pos) {
+            this.pos = pos;
         }
-        return hasWork;
-    }
-
-    private boolean handlePendingWrites() {
-        boolean hasWork = false;
-        WriteRequest writeRequest;
-        while ((writeRequest = this.pendingWriteRequests.poll()) != null) {
-            hasWork = true;
-            this.cache.put(writeRequest.pos, writeRequest.nbt);
-            this.writeBacklog.put(writeRequest.pos, writeRequest.nbt);
-            this.writeCompletions.computeIfAbsent(writeRequest.pos, unused -> new ObjectArrayList<>(1)).add(writeRequest.future);
-        }
-        return hasWork;
-    }
-
-    private void completeWriteFutures(long pos, @Nullable Throwable throwable) {
-        final ObjectArrayList<CompletableFuture<Void>> futures = this.writeCompletions.remove(pos);
-        if (futures == null) return;
-        for (CompletableFuture<Void> future : futures) {
-            if (throwable != null) future.completeExceptionally(throwable);
-            else future.complete(null);
-        }
-    }
-
-    private boolean handlePendingReads() {
-        boolean hasWork = false;
-        ReadRequest readRequest;
-        while ((readRequest = this.pendingReadRequests.poll()) != null) {
-            hasWork = true;
-            final long pos = readRequest.pos;
-            final CompletableFuture<CompoundTag> future = readRequest.future;
-            final StreamTagVisitor scanner = readRequest.scanner;
-            try {
-                final Either<CompoundTag, byte[]> cached = this.cache.getOrDefault(pos, CACHE_MISS);
-                if (cached != CACHE_MISS) {
-                    if (cached == null) {
-                        future.complete(null);
-                    } else if (cached.left().isPresent()) {
-                        if (scanner != null) {
-                            GlobalExecutors.executor.execute(() -> {
-                                try {
-                                    cached.left().get().acceptAsRoot(scanner);
-                                    future.complete(null);
-                                } catch (Throwable t) {
-                                    future.completeExceptionally(t);
-                                }
-                            });
-                        } else {
-                            future.complete(cached.left().get());
-                        }
-                    } else {
-                        CompletableFuture.supplyAsync(() -> {
-                                    try {
-                                        final DataInputStream input = new DataInputStream(new ByteArrayInputStream(cached.right().get()));
-                                        if (scanner != null) {
-                                            NbtIo.parse(input, scanner);
-                                            return null;
-                                        } else {
-                                            final CompoundTag compound = NbtIo.read(input);
-                                            return compound;
-                                        }
-                                    } catch (IOException e) {
-                                        SneakyThrow.sneaky(e);
-                                        return null; // unreachable
-                                    }
-                                }, GlobalExecutors.executor)
-                                .thenAccept(future::complete)
-                                .exceptionally(throwable -> {
-                                    future.completeExceptionally(throwable);
-                                    return null;
-                                });
-                    }
-                    continue;
-                }
-                scheduleChunkRead(pos, future, scanner);
-            } catch (Throwable t) {
-                LOGGER.error("Error reading chunk {}", new ChunkPos(pos), t);
-                future.completeExceptionally(t);
-            }
-        }
-        return hasWork;
-    }
-
-    private boolean writeBacklog() {
-        if (!this.writeBacklog.isEmpty()) {
-            final long pos = this.writeBacklog.firstLongKey();
-            final Either<CompoundTag, byte[]> nbt = this.writeBacklog.removeFirst();
-            try {
-                writeChunk(pos, nbt);
-            } catch (Throwable t) {
-                LOGGER.error("Error writing chunk {}", new ChunkPos(pos), t);
-                completeWriteFutures(pos, t);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private void flushBacklog() {
-        while (this.inFlightWrites > 0 || !this.writeBacklog.isEmpty()) {
-            while (writeBacklog()) ;
-            boolean hasWork = handleTasks();
-            hasWork = handlePendingReads() || hasWork;
-            if (!hasWork) LockSupport.parkNanos("Waiting for pending chunk writes", SPIN_PARK_NANOS);
-        }
-    }
-
-    private void scheduleChunkRead(long pos, CompletableFuture<CompoundTag> future, StreamTagVisitor scanner) {
-        try {
-            final ChunkPos pos1 = new ChunkPos(pos);
-            final RegionFile regionFile = RegionFileUtil.getRegionFile(this.storage, pos1, false);
-            final DataInputStream chunkInputStream = regionFile != null ? regionFile.getChunkDataInputStream(pos1) : null;
-            if (chunkInputStream == null) {
-                future.complete(null);
-                return;
-            }
-            CompletableFuture.supplyAsync(() -> {
-                try {
-                    try (DataInputStream inputStream = chunkInputStream) {
-                        if (scanner != null) {
-                            NbtIo.parse(inputStream, scanner);
-                            return null;
-                        } else {
-                            return NbtIo.read(inputStream);
-                        }
-                    }
-                } catch (Throwable t) {
-                    SneakyThrow.sneaky(t);
-                    return null; // Unreachable anyway
-                }
-            }, GlobalExecutors.executor).handle((compound, throwable) -> {
-                if (throwable != null) future.completeExceptionally(throwable);
-                else future.complete(compound);
-                return null;
-            });
-        } catch (Throwable t) {
-            future.completeExceptionally(t);
-        }
-    }
-
-    private void writeChunk(long pos, Either<CompoundTag, byte[]> nbt) {
-        if (nbt == null) {
-            if (this.cache.get(pos) == null) {
-                Throwable error = null;
-                try {
-                    final ChunkPos pos1 = new ChunkPos(pos);
-                    final RegionFile regionFile = RegionFileUtil.getRegionFile(this.storage, pos1, false);
-                    if (regionFile != null) regionFile.clear(pos1);
-                } catch (Throwable t) {
-                    LOGGER.error("Error deleting chunk {}", new ChunkPos(pos), t);
-                    error = t;
-                }
-                this.cache.remove(pos);
-                completeWriteFutures(pos, error);
-            }
-        } else {
-            final Executor encoder = this.bulkWrite || this.closing.get() ? GlobalExecutors.executor : ENCODER;
-            CompletableFuture.supplyAsync(() -> {
-                try {
-                    final RawByteArrayOutputStream out = new RawByteArrayOutputStream(8096);
-                    // TODO [VanillaCopy] RegionFile.ChunkBuffer
-                    out.write(0);
-                    out.write(0);
-                    out.write(0);
-                    out.write(0);
-                    out.write(ConfigConstants.CHUNK_STREAM_VERSION.getId());
-                    try (DataOutputStream dataOutputStream = new DataOutputStream(ConfigConstants.CHUNK_STREAM_VERSION.wrap(out))) {
-                        if (nbt.left().isPresent()) {
-                            NbtIo.write(nbt.left().get(), dataOutputStream);
-                        } else {
-                            dataOutputStream.write(nbt.right().get());
-                        }
-                    }
-                    return out;
-                } catch (Throwable t) {
-                    SneakyThrow.sneaky(t);
-                    return null; // Unreachable anyway
-                }
-            }, encoder).thenApplyAsync(bytes -> {
-                if (nbt != this.cache.get(pos)) return Boolean.FALSE;
-                try {
-                    final ChunkPos pos1 = new ChunkPos(pos);
-                    final RegionFile regionFile = RegionFileUtil.getRegionFile(this.storage, pos1, true);
-                    ByteBuffer byteBuffer = bytes.asByteBuffer();
-                    // TODO [VanillaCopy] RegionFile.ChunkBuffer
-                    byteBuffer.putInt(0, bytes.size() - 5 + 1);
-                    ((IRegionFile) regionFile).invokeWriteChunk(pos1, byteBuffer);
-                } catch (Throwable t) {
-                    SneakyThrow.sneaky(t);
-                }
-                this.cache.remove(pos);
-                return Boolean.TRUE;
-            }, this.executor).handleAsync((written, throwable) -> {
-                this.inFlightWrites--;
-                if (throwable != null) {
-                    LOGGER.error("Error writing chunk {}", new ChunkPos(pos), throwable);
-                    completeWriteFutures(pos, throwable);
-                } else if (written) {
-                    completeWriteFutures(pos, null);
-                }
-                return (Void) null;
-            }, this.executor);
-            this.inFlightWrites++;
-        }
-    }
-
-    private record ReadRequest(long pos, CompletableFuture<CompoundTag> future, @Nullable StreamTagVisitor scanner) {
-    }
-
-    private record WriteRequest(long pos, @Nullable Either<CompoundTag, byte[]> nbt, CompletableFuture<Void> future) {
     }
 
 }

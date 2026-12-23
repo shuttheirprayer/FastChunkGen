@@ -5,7 +5,6 @@
   "plugin": "com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin",
   "refmap": "fastchunkgen.refmap.json",
   "mixins": [
-    "ChunkStatusMixin",
     "GenerationStepCarverMixin",
     "HeightMapTypeMixin",
     "IdentifierMixin",

@@ -28,9 +28,9 @@ public class MixinServerWorld {
     @Inject(method = "save", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;saveAll()V", shift = At.Shift.BEFORE))
     private void replaceEntityFlushLogic(ProgressListener progressListener, boolean flush, boolean savingDisabled, CallbackInfo ci) {
         while (!((ITryFlushable) this.entityManager).fcg$tryFlush()) {
-            this.server.pollTask();
-            this.chunkSource.pollTask();
-            LockSupport.parkNanos("waiting for completion", 10_000_000);
+            if (!(this.server.pollTask() | this.chunkSource.pollTask())) {
+                LockSupport.parkNanos("waiting for completion", 1_000_000);
+            }
         }
     }
 

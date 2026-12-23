@@ -29,8 +29,6 @@ class OptionText {
         TOOLTIPS.put("ioSystem.replaceImpl", "Use the rewritten chunk IO implementation.");
         NAMES.put("ioSystem.optimizations", "Chunk IO Optimizations");
         TOOLTIPS.put("ioSystem.optimizations", "Enable chunk IO optimizations.");
-        NAMES.put("ioSystem.serializeBlockEntitiesOnMainThread", "Safe Block Entity Saving");
-        TOOLTIPS.put("ioSystem.serializeBlockEntitiesOnMainThread", "Snapshot block entity data on the server thread. Turning this off is faster but can corrupt modded block entities.");
         NAMES.put("ioSystem.fireForgeChunkDataEvents", "Fire Chunk Data Events");
         TOOLTIPS.put("ioSystem.fireForgeChunkDataEvents", "Fire Forge ChunkDataEvent.Save on async saves. Off means mods lose per-chunk data.");
         NAMES.put("ioSystem.forgeChunkDataEventsOnMainThread", "Chunk Data Events On Server Thread");
@@ -76,7 +74,7 @@ class OptionText {
         NAMES.put("fixes.enforceSafeWorldRandomAccess", "Strict Random Access");
         TOOLTIPS.put("fixes.enforceSafeWorldRandomAccess", "Crash instead of warn when something uses the world random off-thread. For debugging.");
         NAMES.put("ioSystem.gcFreeChunkSerializer", "GC Free Chunk Serializer");
-        TOOLTIPS.put("ioSystem.gcFreeChunkSerializer", "Allocation free chunk writer. Cannot fire Forge chunk data events, so mods lose per-chunk data.");
+        TOOLTIPS.put("ioSystem.gcFreeChunkSerializer", "Writes chunks without building an NBT tree first. Mods can still save their own chunk data.");
         NAMES.put("ioSystem.recoverFromErrors", "Recover From Errors");
         TOOLTIPS.put("ioSystem.recoverFromErrors", "Regenerate chunks that fail to load. Destroys their contents.");
         NAMES.put("generalOptimizations.autoSave.mode.VANILLA", "Vanilla");

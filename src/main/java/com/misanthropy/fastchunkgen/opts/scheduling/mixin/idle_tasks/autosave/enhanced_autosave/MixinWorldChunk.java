@@ -1,24 +1,23 @@
 package com.misanthropy.fastchunkgen.opts.scheduling.mixin.idle_tasks.autosave.enhanced_autosave;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.misanthropy.fastchunkgen.opts.scheduling.common.idle_tasks.IThreadedAnvilChunkStorage;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.blending.BlendingData;
 import org.jetbrains.annotations.Nullable;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LevelChunk.class)
 public abstract class MixinWorldChunk extends ChunkAccess {
@@ -29,21 +28,13 @@ public abstract class MixinWorldChunk extends ChunkAccess {
 
     @Inject(method = "<init>(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/ProtoChunk;Lnet/minecraft/world/level/chunk/LevelChunk$PostLoadProcessor;)V", at = @At(value = "TAIL"))
     private void onSetShouldSave(CallbackInfo ci) {
-        //noinspection ConstantConditions
-        if (this.unsaved && (Object) this instanceof LevelChunk worldChunk) {
-            if (worldChunk.getLevel() instanceof ServerLevel serverWorld) {
-                ((IThreadedAnvilChunkStorage) serverWorld.getChunkSource().chunkMap).enqueueDirtyChunkPosForAutoSave(this.getPos());
-            }
-        }
+        if (this.unsaved) IThreadedAnvilChunkStorage.enqueue(this);
     }
 
-    @Inject(method = "setBlockState", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/chunk/LevelChunk;unsaved:Z"))
-    private void onSetShouldSave0(BlockPos p_62865_, BlockState p_62866_, boolean p_62867_, CallbackInfoReturnable<BlockState> cir) {
-        //noinspection ConstantConditions
-        if (this.unsaved && (Object) this instanceof LevelChunk worldChunk) {
-            if (worldChunk.getLevel() instanceof ServerLevel serverWorld) {
-                ((IThreadedAnvilChunkStorage) serverWorld.getChunkSource().chunkMap).enqueueDirtyChunkPosForAutoSave(this.getPos());
-            }
-        }
+    @WrapOperation(method = "setBlockState", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/chunk/LevelChunk;unsaved:Z", opcode = Opcodes.PUTFIELD))
+    private void onSetShouldSave0(LevelChunk chunk, boolean unsaved, Operation<Void> original) {
+        final boolean becomesDirty = unsaved && !this.unsaved;
+        original.call(chunk, unsaved);
+        if (becomesDirty) IThreadedAnvilChunkStorage.enqueue(this);
     }
 }

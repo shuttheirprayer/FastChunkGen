@@ -19,8 +19,6 @@ public abstract class MixinStorageIoWorker {
 
     @Shadow protected abstract void runStore(ChunkPos pos, IOWorker.PendingStore result);
 
-    @Shadow protected abstract void tellStorePending();
-
     @Shadow @Final private static Logger LOGGER;
 
     @Dynamic
@@ -34,7 +32,7 @@ public abstract class MixinStorageIoWorker {
         if (!this.pendingWrites.isEmpty()) {
             checkHardLimit();
             if (this.pendingWrites.size() >= Config.chunkDataCacheSoftLimit) {
-                int writeFrequency = Math.min(1, (this.pendingWrites.size() - (int) Config.chunkDataCacheSoftLimit) / 16);
+                int writeFrequency = Math.max(1, (this.pendingWrites.size() - (int) Config.chunkDataCacheSoftLimit) / 16);
                 for (int i = 0; i < writeFrequency; i++) {
                     writeResult0();
                 }

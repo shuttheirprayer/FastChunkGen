@@ -24,7 +24,8 @@ public abstract class MixinChunkRegion implements WorldGenLevel {
         if (chunk instanceof ProtoChunk protoChunk) {
             final CompletableFuture<Void> future = ((ProtoChunkExtension) protoChunk).getInitialMainThreadComputeFuture();
             if (future != null && !future.isDone()) {
-                future.thenRun(() -> operation.call(instance, pos, oldBlock, newBlock));
+                final BlockPos changed = pos.immutable();
+                future.thenRun(() -> operation.call(instance, changed, oldBlock, newBlock));
                 return;
             }
         }

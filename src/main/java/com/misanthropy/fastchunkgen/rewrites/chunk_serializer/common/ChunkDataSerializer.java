@@ -4,11 +4,11 @@ import com.misanthropy.fastchunkgen.base.common.util.ModUtil;
 import com.misanthropy.fastchunkgen.base.mixin.access.*;
 import com.misanthropy.fastchunkgen.rewrites.chunk_serializer.common.utils.LithiumUtil;
 import com.misanthropy.fastchunkgen.rewrites.chunk_serializer.common.utils.StarLightUtil;
+import com.misanthropy.fastchunkgen.threading.chunkio.common.AsyncSerializationManager;
 import com.mojang.serialization.Codec;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.shorts.ShortIterator;
 import it.unimi.dsi.fastutil.shorts.ShortList;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -50,13 +50,6 @@ import java.util.stream.LongStream;
 @SuppressWarnings("JavadocReference")
 public final class ChunkDataSerializer {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final byte[] STRING_DATA_VERSION = NbtWriter.getAsciiStringBytes("DataVersion");
-    private static final byte[] STRING_X_POS = NbtWriter.getAsciiStringBytes("xPos");
-    private static final byte[] STRING_Y_POS = NbtWriter.getAsciiStringBytes("yPos");
-    private static final byte[] STRING_Z_POS = NbtWriter.getAsciiStringBytes("zPos");
-    private static final byte[] STRING_LAST_UPDATE = NbtWriter.getAsciiStringBytes("LastUpdate");
-    private static final byte[] STRING_INHABITED_TIME = NbtWriter.getAsciiStringBytes("InhabitedTime");
-    private static final byte[] STRING_STATUS = NbtWriter.getAsciiStringBytes("Status");
     private static final byte[] STRING_BLENDING_DATA = NbtWriter.getAsciiStringBytes("blending_data");
     private static final byte[] STRING_BELOW_ZERO_RETROGEN = NbtWriter.getAsciiStringBytes("below_zero_retrogen");
     private static final byte[] STRING_UPGRADE_DATA = NbtWriter.getAsciiStringBytes("UpgradeData");
@@ -88,6 +81,7 @@ public final class ChunkDataSerializer {
     private static final byte[] STRING_MAX_SECTION = NbtWriter.getAsciiStringBytes("max_section");
     private static final byte[] STRING_TARGET_STATUS = NbtWriter.getAsciiStringBytes("target_status");
     private static final byte[] STRING_MISSING_BEDROCK = NbtWriter.getAsciiStringBytes("missing_bedrock");
+    private static final byte[] STRING_FORGE_CAPS = NbtWriter.getAsciiStringBytes("ForgeCaps");
     private static final byte[] STRING_ENTITIES = NbtWriter.getAsciiStringBytes("entities");
     private static final byte[] STRING_LIGHTS = NbtWriter.getAsciiStringBytes("Lights");
     private static final byte[] STRING_CARVING_MASKS = NbtWriter.getAsciiStringBytes("CarvingMasks");
@@ -144,13 +138,6 @@ public final class ChunkDataSerializer {
 //        System.out.printf("Serializing chunk at: %d %d%n", chunkPos.x, chunkPos.z);
 
         writer.putString(STRING_C2ME, STRING_KROPPEB);
-        writer.putInt(STRING_DATA_VERSION, SharedConstants.getCurrentVersion().getDataVersion().getVersion());
-        writer.putInt(STRING_X_POS, chunkPos.x);
-        writer.putInt(STRING_Y_POS, chunk.getMinSection());
-        writer.putInt(STRING_Z_POS, chunkPos.z);
-        writer.putLong(STRING_LAST_UPDATE, world.getGameTime());
-        writer.putLong(STRING_INHABITED_TIME, chunk.getInhabitedTime());
-        writer.putString(STRING_STATUS, ((ChunkStatusAccessor) chunk.getStatus()).getIdBytes());
 
         BlendingData blendingData = chunk.getBlendingData();
         if (blendingData != null) {
@@ -182,13 +169,12 @@ public final class ChunkDataSerializer {
         writeSectionData(writer, chunk, chunkPos, (IChunkSection[]) chunkSections, lightingProvider, biomeRegistry);
 
 
-        long blockEntitiesStart = writer.startList(STRING_BLOCK_ENTITIES, Tag.TAG_COMPOUND);
+        int blockEntitiesStart = writer.startList(STRING_BLOCK_ENTITIES, Tag.TAG_COMPOUND);
         int blockEntitiesCount = 0;
 
-        // TODO: there is already a redirect here, have to copy it over
-        for (BlockPos bl2 : chunk.getBlockEntitiesPos()) {
+        for (BlockPos bl2 : AsyncSerializationManager.blockEntityPositions(chunk)) {
             // TODO: optimize
-            CompoundTag chunkNibbleArray = chunk.getBlockEntityNbtForSaving(bl2);
+            CompoundTag chunkNibbleArray = AsyncSerializationManager.blockEntityNbt(chunk, bl2);
             if (chunkNibbleArray != null) {
                 writer.putElementEntry(chunkNibbleArray);
                 blockEntitiesCount++;
@@ -203,7 +189,6 @@ public final class ChunkDataSerializer {
             final List<CompoundTag> entities = j.getEntities();
             writer.startFixedList(STRING_ENTITIES, entities.size(), Tag.TAG_COMPOUND);
             for (CompoundTag entity : entities) {
-                //noinspection deprecation
                 writer.putElementEntry(entity);
             }
 
@@ -221,6 +206,11 @@ public final class ChunkDataSerializer {
             }
 
             writer.finishCompound();
+        } else if (chunk instanceof LevelChunk levelChunk) {
+            CompoundTag capabilities = AsyncSerializationManager.capabilities(levelChunk);
+            if (capabilities != null) {
+                writer.putElement(STRING_FORGE_CAPS, capabilities);
+            }
         }
 
         serializeTicks(writer, world, chunk.getTicksForSerialization());
@@ -298,11 +288,11 @@ public final class ChunkDataSerializer {
             LevelLightEngine lightingProvider,
             Registry<Biome> biomeRegistry
     ) {
-        long sectionsStart = writer.startList(STRING_SECTIONS, Tag.TAG_COMPOUND);
+        int sectionsStart = writer.startList(STRING_SECTIONS, Tag.TAG_COMPOUND);
         int sectionCount = 0;
 
-        final LayerLightEventListener blockLightListener = lightingProvider.getLayerListener(LightLayer.BLOCK);
-        final LayerLightEventListener skyLightListener = lightingProvider.getLayerListener(LightLayer.SKY);
+        final LayerLightEventListener blockLightListener = AsyncSerializationManager.lightListener(lightingProvider, LightLayer.BLOCK);
+        final LayerLightEventListener skyLightListener = AsyncSerializationManager.lightListener(lightingProvider, LightLayer.SKY);
 
         for (int i = lightingProvider.getMinLightSection(); i < lightingProvider.getMaxLightSection(); ++i) {
             int index = chunk.getSectionIndexFromSectionY(i);
@@ -316,7 +306,6 @@ public final class ChunkDataSerializer {
                 boolean hasInner = false;
                 if (bl2) {
                     hasInner = true;
-                    writer.compoundEntryStart();
                     IChunkSection chunkSection = chunkSections[index];
 
                     writeBlockStates(writer, chunkSection.getBlockStateContainer());
@@ -324,18 +313,12 @@ public final class ChunkDataSerializer {
                 }
 
                 if (blockLight != null && !blockLight.isEmpty()) {
-                    if (!hasInner) {
-                        writer.compoundEntryStart();
-                        hasInner = true;
-                    }
+                    hasInner = true;
                     writer.putByteArray(STRING_BLOCK_LIGHT, lightBytes(blockLight));
                 }
 
                 if (skyLight != null && !skyLight.isEmpty()) {
-                    if (!hasInner) {
-                        writer.compoundEntryStart();
-                        hasInner = true;
-                    }
+                    hasInner = true;
                     writer.putByteArray(STRING_SKY_LIGHT, lightBytes(skyLight));
                 }
 
@@ -371,7 +354,7 @@ public final class ChunkDataSerializer {
         int minSection;
         // END DIFF
 
-        long sectionsStart = writer.startList(STRING_SECTIONS, Tag.TAG_COMPOUND);
+        int sectionsStart = writer.startList(STRING_SECTIONS, Tag.TAG_COMPOUND);
         int sectionCount = 0;
 
         for (int i = minSection = lightingProvider.getMinLightSection(); i < lightingProvider.getMaxLightSection(); ++i) {
@@ -393,7 +376,6 @@ public final class ChunkDataSerializer {
                 boolean hasInner = false;
                 if (bl2) {
                     hasInner = true;
-                    writer.compoundEntryStart();
                     IChunkSection chunkSection = chunkSections[index];
 
                     writeBlockStates(writer, chunkSection.getBlockStateContainer());
@@ -418,6 +400,7 @@ public final class ChunkDataSerializer {
 //                }
 
                 if (blockNibble != null) {
+                    hasInner = true;
                     if (blockNibble.getData() != null) {
                         writer.putByteArray(STRING_BLOCK_LIGHT, blockNibble.getData());
                     }
@@ -425,6 +408,7 @@ public final class ChunkDataSerializer {
                 }
 
                 if (skyNibble != null) {
+                    hasInner = true;
                     if (skyNibble.getData() != null) {
                         writer.putByteArray(STRING_SKY_LIGHT, skyNibble.getData());
                     }
@@ -470,7 +454,6 @@ public final class ChunkDataSerializer {
         writer.startFixedList(STRING_PALETTE, paletteEntries.size(), Tag.TAG_COMPOUND);
 
         for (BlockState paletteEntry : paletteEntries) {
-            writer.compoundEntryStart();
             writer.putRegistry(STRING_NAME, BuiltInRegistries.BLOCK, paletteEntry.getBlock());
             if (!paletteEntry.getValues().isEmpty()) {
                 // TODO: optimize this
@@ -534,9 +517,6 @@ public final class ChunkDataSerializer {
                 return;
             }
         }
-
-        // set to empty list
-        writer.startFixedList(STRING_HEIGHTS, 0, Tag.TAG_DOUBLE);
     }
 
     /**
@@ -584,7 +564,7 @@ public final class ChunkDataSerializer {
         } else if (scheduler instanceof IChunkTickScheduler<T> chunkTickSchedulerAccess) {
 
             int size = 0;
-            long list = writer.startList(key, Tag.TAG_COMPOUND);
+            int list = writer.startList(key, Tag.TAG_COMPOUND);
 
             final @Nullable List<SavedTick<T>> scheduledTicks = chunkTickSchedulerAccess.getTicks();
 
@@ -617,20 +597,17 @@ public final class ChunkDataSerializer {
             writer.finishList(list, size);
         } else {
             // FALLBACK?
-            //noinspection deprecation
             writer.putElement(key, scheduler.save(time, block -> reg.getKey(block).toString()));
         }
     }
 
     private static <T> void writeOrderedTick(NbtWriter writer, ScheduledTick<T> orderedTick, long time, Registry<T> reg) {
-        writer.compoundEntryStart();
         writer.putRegistry(STRING_CHAR_SMALL_I, reg, orderedTick.type());
         writeGenericTickData(writer, orderedTick.pos(), (int) (orderedTick.triggerTick() - time), orderedTick.priority());
         writer.finishCompound();
     }
 
     private static <T> void writeTick(NbtWriter writer, SavedTick<T> scheduledTick, Registry<T> reg) {
-        writer.compoundEntryStart();
         writer.putRegistry(STRING_CHAR_SMALL_I, reg, scheduledTick.type());
         writeGenericTickData(writer, scheduledTick);
         writer.finishCompound();
@@ -717,7 +694,6 @@ public final class ChunkDataSerializer {
 
     @SuppressWarnings("unused")
     private static void writeStructurePiece(NbtWriter writer, IStructurePiece structurePiece, StructurePieceSerializationContext context) {
-        writer.compoundEntryStart();
         writer.putRegistry(STRING_ID, BuiltInRegistries.STRUCTURE_PIECE, structurePiece.getType());
 
         final Optional<Tag> optional = BoundingBox.CODEC.encodeStart(NbtOps.INSTANCE, structurePiece.getBoundingBox()).resultOrPartial(LOGGER::error);

@@ -48,12 +48,6 @@ public class C2MEStorageVanillaInterface extends IOWorker implements IDirectStor
     }
 
     @Override
-    public boolean isOldChunkAround(ChunkPos chunkPos, int i) {
-        return super.isOldChunkAround(chunkPos, i);
-    }
-
-
-    @Override
     public CompletableFuture<Void> setRawChunkData(ChunkPos pos, byte[] data) {
         return this.backend.setChunkData(pos.toLong(), data);
     }

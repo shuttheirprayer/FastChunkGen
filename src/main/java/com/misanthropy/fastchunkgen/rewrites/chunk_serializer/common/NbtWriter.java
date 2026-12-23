@@ -1,50 +1,43 @@
 package com.misanthropy.fastchunkgen.rewrites.chunk_serializer.common;
 
 import com.misanthropy.fastchunkgen.rewrites.chunk_serializer.common.utils.StringBytesConvertible;
-import com.misanthropy.fastchunkgen.rewrites.chunk_serializer.common.utils.UnsafeUtils;
 import it.unimi.dsi.fastutil.longs.LongCollection;
-import it.unimi.dsi.fastutil.longs.LongIterable;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.NotNull;
-import sun.misc.Unsafe;
 
-import java.io.UTFDataFormatException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.util.Arrays;
-import java.util.List;
 
-@SuppressWarnings("WeakerAccess")
 public class NbtWriter {
-    private static final int INCREMENT = 2;
-    private static final Unsafe UNSAFE = UnsafeUtils.UNSAFE;
+    private static final VarHandle SHORTS = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
+    private static final VarHandle INTS = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+    private static final VarHandle LONGS = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
-    private static final int BYTE_ARRAY_OFFSET = UNSAFE.arrayBaseOffset(byte[].class);
-    private static final int INT_ARRAY_OFFSET = UNSAFE.arrayBaseOffset(int[].class);
-    private static final int LONG_ARRAY_OFFSET = UNSAFE.arrayBaseOffset(long[].class);
+    private static final int MAX_STRING_BYTES = 65535;
+    private static final byte[] EMPTY_STRING = new byte[2];
 
-    private long size = 1024 * 64;
-    private long buffer = UNSAFE.allocateMemory(this.size);
-    private long remaining = this.size;
-    private long pointer = this.buffer;
+    private final NbtWriterVisitor visitor = new NbtWriterVisitor(this);
+    private byte[] buffer = new byte[1024 * 64];
+    private int size = 0;
 
-    private NbtWriterVisitor visitor;
-
-    private void claimCapacity(long extra) {
-        this.remaining -= extra;
-        while (this.remaining < 0) {
-            this.remaining += this.size * (INCREMENT - 1);
-            this.size *= INCREMENT;
-            long offset = this.getOffset();
-            this.buffer = UNSAFE.reallocateMemory(this.buffer, this.size);
-            this.pointer = this.buffer + offset;
-        }
+    private int claim(int bytes) {
+        final int start = this.size;
+        final int end = Math.addExact(start, bytes);
+        if (end > this.buffer.length) this.buffer = Arrays.copyOf(this.buffer, Math.max(end, this.buffer.length << 1));
+        this.size = end;
+        return start;
     }
 
-    public long getOffset() {
-        return this.pointer - this.buffer;
+    private void putHeader(byte type, byte[] name) {
+        final int start = this.claim(1 + name.length);
+        this.buffer[start] = type;
+        System.arraycopy(name, 0, this.buffer, start + 1, name.length);
     }
 
     public void start(byte type) {
@@ -56,273 +49,101 @@ public class NbtWriter {
         }
     }
 
-    //put helpers
-
-    private void insertByte(byte value) {
-        UNSAFE.putByte(this.pointer, value);
-        this.pointer++;
-    }
-
-    private void insertShort(short value) {
-        UNSAFE.putShort(this.pointer, Short.reverseBytes(value));
-        this.pointer += 2;
-    }
-
-    private void insertInt(int value) {
-        UNSAFE.putInt(this.pointer, Integer.reverseBytes(value));
-        this.pointer += 4;
-    }
-
-    private void insertLong(long value) {
-        UNSAFE.putLong(this.pointer, Long.reverseBytes(value));
-        this.pointer += 8;
-    }
-
-    private void insertFloat(float value) {
-        this.insertInt(Float.floatToRawIntBits(value));
-    }
-
-    private void insertDouble(double value) {
-        this.insertLong(Double.doubleToRawLongBits(value));
-    }
-
-    private void insertByteArray(byte[] value) {
-        UNSAFE.copyMemory(value, BYTE_ARRAY_OFFSET, null, this.pointer, value.length);
-        this.pointer += value.length;
-    }
-
-    private void insertIntArray(int[] value) {
-        for (int i : value) {
-            UNSAFE.putInt(this.pointer, Integer.reverseBytes(i));
-            this.pointer += 4;
-        }
-    }
-
-    private void insertLongArray(long[] value) {
-        for (long i : value) {
-            UNSAFE.putLong(this.pointer, Long.reverseBytes(i));
-            this.pointer += 8;
-        }
-    }
-
-    private void insertLongArray(LongIterable value) {
-        long pointer = this.pointer;
-        for (LongIterator iterator = value.iterator(); iterator.hasNext(); pointer += 8) {
-            UNSAFE.putLong(pointer, Long.reverseBytes(iterator.nextLong()));
-        }
-        this.pointer = pointer;
-    }
-
-    //region list entries
-
-    public void putBooleanEntry(boolean value) {
-        this.putByteEntry(value ? (byte) 1 : 0);
-    }
-
-
     public void putByteEntry(byte value) {
-        this.claimCapacity(1);
-        this.insertByte(value);
+        final int start = this.claim(1);
+        this.buffer[start] = value;
     }
-
 
     public void putShortEntry(short value) {
-        this.claimCapacity(2);
-        this.insertShort(value);
+        final int start = this.claim(2);
+        SHORTS.set(this.buffer, start, value);
     }
-
 
     public void putIntEntry(int value) {
-        this.claimCapacity(4);
-        this.insertInt(value);
+        final int start = this.claim(4);
+        INTS.set(this.buffer, start, value);
     }
-
 
     public void putLongEntry(long value) {
-        this.claimCapacity(8);
-        this.insertLong(value);
+        final int start = this.claim(8);
+        LONGS.set(this.buffer, start, value);
     }
-
 
     public void putFloatEntry(float value) {
-        this.claimCapacity(4);
-        this.insertFloat(value);
+        this.putIntEntry(Float.floatToRawIntBits(value));
     }
-
 
     public void putDoubleEntry(double value) {
-        this.claimCapacity(8);
-        this.insertDouble(value);
+        this.putLongEntry(Double.doubleToRawLongBits(value));
     }
-
-    // byte array
 
     public void putByteArrayEntry(byte[] value) {
-        this.claimCapacity(4L + value.length);
-        this.insertInt(value.length);
-        // use unsafe to copy the bytes to the pointer location
-        this.insertByteArray(value);
+        this.putIntEntry(value.length);
+        this.putStringEntry(value);
     }
-
-    // int array
 
     public void putIntArrayEntry(int[] value) {
-        this.claimCapacity(4L + value.length * 4L);
         this.putIntEntry(value.length);
-        this.insertIntArray(value);
+        int index = this.claim(Math.multiplyExact(value.length, 4));
+        for (int i : value) {
+            INTS.set(this.buffer, index, i);
+            index += 4;
+        }
     }
-
-    // long array
 
     public void putLongArrayEntry(long[] value) {
-        this.claimCapacity(4L + value.length * 8L);
         this.putIntEntry(value.length);
-        this.insertLongArray(value);
+        int index = this.claim(Math.multiplyExact(value.length, 8));
+        for (long l : value) {
+            LONGS.set(this.buffer, index, l);
+            index += 8;
+        }
     }
-
-    //string
 
     public void putStringEntry(byte[] s) {
-        this.claimCapacity(s.length);
-        this.insertByteArray(s);
+        final int start = this.claim(s.length);
+        System.arraycopy(s, 0, this.buffer, start, s.length);
     }
-
-
-    public void putStringEntry(String s) {
-        this.putStringEntry(getStringBytes(s));
-    }
-
-    public <T> void putRegistryEntry(Registry<T> registry, T value) {
-        this.putStringEntry(getNameBytesFromRegistry(registry, value));
-    }
-
 
     public <T> void putRegistryEntry(Holder<T> registryEntry) {
         this.putStringEntry(getNameBytesFromRegistry(registryEntry));
     }
 
-
-    public void compoundEntryStart() {
-        // nop
-    }
-
-
-    @Deprecated
     public void putElementEntry(Tag data) {
-        data.accept(this.getVisitor());
+        data.accept(this.visitor);
     }
-
-
-    @Deprecated
-    public void putElementList(String name, List<? extends Tag> element) {
-        if (element.isEmpty()) {
-            this.startFixedList(NbtWriter.getStringBytes(name), element.size(), (byte) 0);
-        } else {
-            this.startFixedList(NbtWriter.getStringBytes(name), element.size(), element.get(0).getId());
-        }
-        for (Tag elementBase : element) {
-            elementBase.accept(this.getVisitor());
-        }
-    }
-
 
     public void startFixedListEntry(int size, byte heldType) {
-        this.claimCapacity(1L + 4);
-        this.insertByte(heldType);
-        this.insertInt(size);
+        this.putByteEntry(heldType);
+        this.putIntEntry(size);
     }
-    //endregion
-
-    //region compound entries
-    //boolean
 
     public void putBoolean(byte[] name, boolean value) {
         this.putByte(name, value ? (byte) 1 : 0);
     }
 
-    //byte
-
     public void putByte(byte[] name, byte value) {
-        this.claimCapacity(1L + name.length + 1);
-        this.insertByte(Tag.TAG_BYTE);
-        this.insertByteArray(name);
-        this.insertByte(value);
+        this.putHeader(Tag.TAG_BYTE, name);
+        this.putByteEntry(value);
     }
-
-    //short
-
-    public void putShort(byte[] name, short value) {
-        this.claimCapacity(1L + name.length + 2);
-        this.insertByte(Tag.TAG_SHORT);
-        this.insertByteArray(name);
-        this.insertShort(value);
-    }
-
-    //int
 
     public void putInt(byte[] name, int value) {
-        this.claimCapacity(1L + name.length + 4);
-        this.insertByte(Tag.TAG_INT);
-        this.insertByteArray(name);
-        this.insertInt(value);
+        this.putHeader(Tag.TAG_INT, name);
+        this.putIntEntry(value);
     }
-
-    //long
-
-    public void putLong(byte[] name, long value) {
-        this.claimCapacity(1L + name.length + 8);
-        this.insertByte(Tag.TAG_LONG);
-        this.insertByteArray(name);
-        this.insertLong(value);
-    }
-
-    //float
-
-    public void putFloat(byte[] name, float value) {
-        this.claimCapacity(1L + name.length + 4);
-        this.insertByte(Tag.TAG_FLOAT);
-        this.insertByteArray(name);
-        this.insertFloat(value);
-    }
-
-    //double
-
-    public void putDouble(byte[] name, double value) {
-        this.claimCapacity(1L + name.length + 8);
-        this.insertByte(Tag.TAG_DOUBLE);
-        this.insertByteArray(name);
-        this.insertDouble(value);
-    }
-
-    //string
-
-    @Deprecated
-    public void putString(byte[] name, String value) {
-        this.putString(name, getStringBytes(value));
-    }
-
 
     public void putString(byte[] name, byte[] value) {
-        this.claimCapacity(1L + name.length + value.length);
-        this.insertByte(Tag.TAG_STRING);
-        this.insertByteArray(name);
-        this.insertByteArray(value);
+        this.putHeader(Tag.TAG_STRING, name);
+        this.putStringEntry(value);
     }
 
-
-    public NbtWriter startCompound(byte[] name) {
-        this.claimCapacity(1L + name.length);
-        this.insertByte(Tag.TAG_COMPOUND);
-        this.insertByteArray(name);
-        return this;
+    public void startCompound(byte[] name) {
+        this.putHeader(Tag.TAG_COMPOUND, name);
     }
-
 
     public void finishCompound() {
-        this.claimCapacity(1);
-        this.insertByte(Tag.TAG_END);
+        this.putByteEntry(Tag.TAG_END);
     }
-
 
     public void putDoubles(byte[] name, double[] value) {
         this.startFixedList(name, value.length, Tag.TAG_DOUBLE);
@@ -331,86 +152,47 @@ public class NbtWriter {
         }
     }
 
-
     public <T> void putRegistry(byte[] name, Registry<T> registry, T value) {
-        // todo: optimize
         this.putString(name, getNameBytesFromRegistry(registry, value));
     }
 
-
-    public long startList(byte[] name, byte type) {
-        this.claimCapacity(1L + name.length + 1 + 4);
-        this.insertByte(Tag.TAG_LIST);
-        this.insertByteArray(name);
-        this.insertByte(type);
-
-        long offset = this.getOffset();
-        this.pointer += 4;
-        return offset;
+    public int startList(byte[] name, byte type) {
+        this.putHeader(Tag.TAG_LIST, name);
+        this.putByteEntry(type);
+        return this.claim(4);
     }
 
-
-    public void finishList(long indicesStart, int indicesCount) {
-        UNSAFE.putInt(this.buffer + indicesStart, Integer.reverseBytes(indicesCount));
+    public void finishList(int sizeIndex, int listSize) {
+        INTS.set(this.buffer, sizeIndex, listSize);
     }
-
 
     public void startFixedList(byte[] name, int size, byte type) {
-        this.claimCapacity(1L + name.length + 1 + 4);
-        this.insertByte(Tag.TAG_LIST);
-        this.insertByteArray(name);
-        this.insertByte(type);
-        this.insertInt(size);
+        this.putHeader(Tag.TAG_LIST, name);
+        this.startFixedListEntry(size, type);
     }
-
 
     public void putByteArray(byte[] name, byte[] value) {
-        this.claimCapacity(1L + name.length + 4 + value.length);
-        this.insertByte(Tag.TAG_BYTE_ARRAY);
-        this.insertByteArray(name);
-        this.insertInt(value.length);
-        this.insertByteArray(value);
+        this.putHeader(Tag.TAG_BYTE_ARRAY, name);
+        this.putByteArrayEntry(value);
     }
-
-
-    public void putIntArray(byte[] name, int[] value) {
-        this.claimCapacity(1L + name.length + 4 + value.length * 4L);
-        this.insertByte(Tag.TAG_INT_ARRAY);
-        this.insertByteArray(name);
-        this.insertInt(value.length);
-        this.insertIntArray(value);
-    }
-
 
     public void putLongArray(byte[] name, long[] value) {
-        this.claimCapacity(1L + name.length + 4 + value.length * 8L);
-        this.insertByte(Tag.TAG_LONG_ARRAY);
-        this.insertByteArray(name);
-        this.insertInt(value.length);
-        this.insertLongArray(value);
+        this.putHeader(Tag.TAG_LONG_ARRAY, name);
+        this.putLongArrayEntry(value);
     }
 
     public void putLongArray(byte[] name, LongCollection value) {
-        this.claimCapacity(1L + name.length + 4 + value.size() * 8L);
-        this.insertByte(Tag.TAG_LONG_ARRAY);
-        this.insertByteArray(name);
-        this.insertInt(value.size());
-        this.insertLongArray(value);
+        this.putHeader(Tag.TAG_LONG_ARRAY, name);
+        this.putIntEntry(value.size());
+        for (LongIterator iterator = value.iterator(); iterator.hasNext(); ) {
+            this.putLongEntry(iterator.nextLong());
+        }
     }
 
-
-    @Deprecated
-    public void putElement(String name, Tag data) {
-        this.getVisitor().visit(name, data);
-    }
-
-    @Deprecated
     public void putElement(byte[] name, Tag data) {
-        this.getVisitor().visit(name, data);
+        this.putHeader(data.getId(), name);
+        this.putElementEntry(data);
     }
-
-    //endregion
-
 
     public static byte @NotNull [] getAsciiStringBytes(String string) {
         final int length = string.length();
@@ -429,6 +211,7 @@ public class NbtWriter {
 
     public static byte @NotNull [] getStringBytes(String string) {
         final int charCount = string.length();
+        if (charCount > MAX_STRING_BYTES) return EMPTY_STRING;
         byte[] res = new byte[charCount * 3 + 2];
         int index = 2;
         for (int i = 0; i < charCount; i++) {
@@ -447,9 +230,7 @@ public class NbtWriter {
 
         int length = index - 2;
 
-        if (length > 65535) {
-            throw new RuntimeException(new UTFDataFormatException("String too large"));
-        }
+        if (length > MAX_STRING_BYTES) return EMPTY_STRING;
 
         res[0] = (byte) (length >> 8);
         res[1] = (byte) (length);
@@ -465,7 +246,7 @@ public class NbtWriter {
         return getNameBytesFromId(value.unwrapKey().get().location());
     }
 
-    public static <T> byte @NotNull [] getNameBytesFromId(ResourceLocation id) {
+    public static byte @NotNull [] getNameBytesFromId(ResourceLocation id) {
         if (id instanceof StringBytesConvertible stringBytesConvertible) {
             return stringBytesConvertible.getStringBytes();
         }
@@ -473,22 +254,10 @@ public class NbtWriter {
     }
 
     public NbtWriterVisitor getVisitor() {
-        if (this.visitor == null) {
-            this.visitor = new NbtWriterVisitor(this);
-        }
         return this.visitor;
     }
 
     public byte[] toByteArray() {
-        var bytes = new byte[(int) (this.getOffset())];
-        UNSAFE.copyMemory(null, this.buffer, bytes, BYTE_ARRAY_OFFSET, bytes.length);
-        return bytes;
-    }
-
-    public void release() {
-        if (this.buffer != 0) {
-            UNSAFE.freeMemory(this.buffer);
-            this.buffer = 0;
-        }
+        return Arrays.copyOf(this.buffer, this.size);
     }
 }

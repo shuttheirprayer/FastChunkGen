@@ -19,9 +19,4 @@ public class Config {
             .comment("Fire Forge chunk data events and deserialize chunk capabilities on the server thread. Crash and data-loss risk on some mods.")
             .getBoolean(true, true);
 
-    public static final boolean serializeBlockEntitiesOnMainThread = new ConfigSystem.ConfigAccessor()
-            .key("ioSystem.serializeBlockEntitiesOnMainThread")
-            .comment("Snapshot block entity NBT on the server thread when a chunk save starts. Disabling it WILL improve performance but will also cause many possible problems in modded environments.")
-            .getBoolean(true, true);
-
 }

@@ -1,5 +1,6 @@
 package com.misanthropy.fastchunkgen.opts.chunkio.common;
 
+import com.misanthropy.fastchunkgen.opts.chunkio.ModuleEntryPoint;
 import net.minecraft.world.level.chunk.storage.RegionFileVersion;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 
@@ -11,7 +12,7 @@ public class ConfigConstants {
     static {
         if (MixinEnvironment.getCurrentEnvironment().getPhase() != MixinEnvironment.Phase.DEFAULT) throw new IllegalStateException("Mixins not initialized yet");
 
-        if (Config.chunkStreamVersion == -1) {
+        if (!ModuleEntryPoint.enabled || Config.chunkStreamVersion == -1) {
             CHUNK_STREAM_VERSION = RegionFileVersion.VERSION_DEFLATE;
         } else {
             final RegionFileVersion chunkStreamVersion = RegionFileVersion.fromId((int) Config.chunkStreamVersion);

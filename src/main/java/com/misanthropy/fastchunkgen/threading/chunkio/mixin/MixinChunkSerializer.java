@@ -16,10 +16,7 @@ import net.minecraft.world.level.lighting.LayerLightEventListener;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.IEventBus;
-import org.slf4j.Logger;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
@@ -27,8 +24,6 @@ import java.util.Set;
 
 @Mixin(ChunkSerializer.class)
 public class MixinChunkSerializer {
-
-    @Shadow @Final private static Logger LOGGER;
 
     @Redirect(method = "read", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/village/poi/PoiManager;checkConsistencyWithBlocks(Lnet/minecraft/core/SectionPos;Lnet/minecraft/world/level/chunk/LevelChunkSection;)V"))
     private static void onPoiStorageInitForPalette(PoiManager instance, SectionPos chunkSectionPos, LevelChunkSection chunkSection) {
@@ -63,24 +58,22 @@ public class MixinChunkSerializer {
 
     @Redirect(method = "write", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/ChunkAccess;getBlockEntitiesPos()Ljava/util/Set;"))
     private static Set<BlockPos> onChunkGetBlockEntityPositions(ChunkAccess chunk) {
-        final AsyncSerializationManager.Scope scope = AsyncSerializationManager.getScope(chunk.getPos());
-        return scope != null ? scope.blockEntityPositions : chunk.getBlockEntitiesPos();
+        return AsyncSerializationManager.blockEntityPositions(chunk);
     }
 
     @Redirect(method = "write", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/ChunkAccess;getBlockEntityNbtForSaving(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/nbt/CompoundTag;"))
     private static CompoundTag onChunkGetPackedBlockEntityNbt(ChunkAccess chunk, BlockPos pos) {
-        final AsyncSerializationManager.Scope scope = AsyncSerializationManager.getScope(chunk.getPos());
-        if (scope == null) return chunk.getBlockEntityNbtForSaving(pos);
-        if (scope.lazyBlockEntities) return chunk.getBlockEntityNbtForSaving(pos);
-        final CompoundTag nbtCompound = scope.blockEntityNbts.get(pos);
-        if (nbtCompound == null && AsyncSerializationManager.DEBUG) LOGGER.warn("Block Entity at {} for block {} doesn't exist", pos, chunk.getBlockState(pos).getBlock());
-        return nbtCompound;
+        return AsyncSerializationManager.blockEntityNbt(chunk, pos);
+    }
+
+    @Redirect(method = "write", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/LevelChunk;writeCapsToNBT()Lnet/minecraft/nbt/CompoundTag;", remap = false))
+    private static CompoundTag onChunkWriteCapabilities(LevelChunk chunk) {
+        return AsyncSerializationManager.capabilities(chunk);
     }
 
     @Redirect(method = "write", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/lighting/LevelLightEngine;getLayerListener(Lnet/minecraft/world/level/LightLayer;)Lnet/minecraft/world/level/lighting/LayerLightEventListener;"))
     private static LayerLightEventListener onLightingProviderGet(LevelLightEngine lightingProvider, LightLayer lightType) {
-        final AsyncSerializationManager.Scope scope = AsyncSerializationManager.getScope(null);
-        return scope != null ? scope.lighting.get(lightType) : lightingProvider.getLayerListener(lightType);
+        return AsyncSerializationManager.lightListener(lightingProvider, lightType);
     }
 
 }

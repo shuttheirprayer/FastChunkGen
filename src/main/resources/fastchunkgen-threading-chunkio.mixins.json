@@ -11,7 +11,6 @@
     "MixinProtoChunk",
     "MixinSerializingRegionBasedStorage",
     "MixinStorageIoWorker",
-    "MixinThreadedAnvilChunkStorage",
-    "gc_free_serializer.MixinChunkDataSerializer"
+    "MixinThreadedAnvilChunkStorage"
   ]
 }

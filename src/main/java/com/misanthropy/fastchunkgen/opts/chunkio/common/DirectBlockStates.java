@@ -18,7 +18,9 @@ import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.PalettedContainer;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class DirectBlockStates {
@@ -205,7 +207,8 @@ public final class DirectBlockStates {
 
     public static Deferred deferFor(ChunkAccess chunk) {
         final Deferred deferred = new Deferred(DEFERRED.get());
-        for (LevelChunkSection section : chunk.getSections()) deferred.containers.add(section.getStates());
+        final LevelChunkSection[] sections = chunk.getSections();
+        for (int i = 0; i < sections.length; i++) deferred.sectionYs.put(sections[i].getStates(), chunk.getSectionYFromSectionIndex(i));
         DEFERRED.set(deferred);
         return deferred;
     }
@@ -217,7 +220,9 @@ public final class DirectBlockStates {
 
     public static CompoundTag encodeLater(PalettedContainer<BlockState> container, Codec<PalettedContainer<BlockState>> codec) {
         final Deferred deferred = DEFERRED.get();
-        if (deferred == null || off || container.getClass() != PalettedContainer.class || !deferred.containers.contains(container)) return null;
+        if (deferred == null || off || container.getClass() != PalettedContainer.class) return null;
+        final Integer sectionY = deferred.sectionYs.get(container);
+        if (sectionY == null) return null;
         final PalettedContainer<BlockState> copy;
         container.acquire();
         try {
@@ -226,6 +231,7 @@ public final class DirectBlockStates {
             container.release();
         }
         final CompoundTag placeholder = new CompoundTag();
+        deferred.placeholders.put(sectionY, placeholder);
         deferred.jobs.add(() -> {
             Tag encoded = encodeChecked(copy, codec);
             if (encoded == null) encoded = vanilla(copy, codec);
@@ -235,41 +241,32 @@ public final class DirectBlockStates {
         return placeholder;
     }
 
-    public static void fillPlaceholders(CompoundTag tag, Collection<CompoundTag> sources) {
-        if (!tag.contains("sections", Tag.TAG_LIST)) return;
+    private static void fillPlaceholders(CompoundTag tag, Map<Integer, CompoundTag> placeholders) {
         final ListTag sections = tag.getList("sections", Tag.TAG_COMPOUND);
         for (int i = 0; i < sections.size(); i++) {
             final CompoundTag section = sections.getCompound(i);
             if (!section.contains("block_states", Tag.TAG_COMPOUND) || !section.getCompound("block_states").isEmpty()) continue;
-            final CompoundTag filled = filledBlockStates(sources, section.getByte("Y"));
+            final CompoundTag filled = placeholders.get((int) section.getByte("Y"));
             if (filled != null) section.put("block_states", filled.copy());
         }
     }
 
-    private static CompoundTag filledBlockStates(Collection<CompoundTag> sources, byte y) {
-        for (CompoundTag source : sources) {
-            final ListTag sections = source.getList("sections", Tag.TAG_COMPOUND);
-            for (int i = 0; i < sections.size(); i++) {
-                final CompoundTag section = sections.getCompound(i);
-                if (section.getByte("Y") != y || !section.contains("block_states", Tag.TAG_COMPOUND)) continue;
-                final CompoundTag states = section.getCompound("block_states");
-                if (!states.isEmpty()) return states;
-            }
-        }
-        return null;
-    }
-
     public static final class Deferred {
         private final Deferred previous;
-        private final Set<PalettedContainer<BlockState>> containers = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Map<PalettedContainer<BlockState>, Integer> sectionYs = new IdentityHashMap<>();
+        private final Map<Integer, CompoundTag> placeholders = new HashMap<>();
         private final List<Runnable> jobs = new ArrayList<>();
 
         private Deferred(Deferred previous) {
             this.previous = previous;
         }
 
-        public List<Runnable> jobs() {
-            return this.jobs;
+        public CompletableFuture<Void> encodeInto(CompoundTag tag, Executor executor) {
+            if (this.jobs.isEmpty()) return CompletableFuture.completedFuture(null);
+            return CompletableFuture.runAsync(() -> {
+                for (Runnable job : this.jobs) job.run();
+                fillPlaceholders(tag, this.placeholders);
+            }, executor);
         }
     }
 }
