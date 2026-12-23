@@ -1,4 +1,5 @@
 package com.misanthropy.fastchunkgen.opts.allocs;
+import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
 import com.misanthropy.fastchunkgen.base.common.config.ConfigSystem;
 
 public class ModuleEntryPoint {
@@ -10,6 +11,9 @@ public class ModuleEntryPoint {
 
     static {
         Config.init();
+        if (Config.overrideModernFixWorldGenAllocations) {
+            ModCompat.disableModernFixOption(ModCompat.MODERNFIX_WORLDGEN_ALLOCATION);
+        }
     }
 
 }

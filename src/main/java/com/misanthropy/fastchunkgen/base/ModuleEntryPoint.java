@@ -40,7 +40,6 @@ public class ModuleEntryPoint {
 
     static {
         ModCompat.disableModernFixOption(ModCompat.MODERNFIX_RELEASE_PROTOCHUNKS);
-        ModCompat.disableModernFixOption(ModCompat.MODERNFIX_WORLDGEN_ALLOCATION);
         int value;
         try {
             value = computeDefaultParallelism();
