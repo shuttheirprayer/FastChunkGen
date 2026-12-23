@@ -90,6 +90,29 @@ minecraft {
             workingDirectory project.file('run-data')
             args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
         }
+
+        // runParity compares world generation with vanilla, runParityRecord renews the vanilla reference
+        [parity: false, parityRecord: true].each { runName, record ->
+            create(runName) {
+                parent data
+                workingDirectory project.file("run-parity/${record ? 'vanilla' : 'mod'}")
+                property 'forge.logging.console.level', 'error'
+                property 'fastchunkgen.parity.reference', file('src/test/resources/parity/vanilla.txt').path
+                property 'fastchunkgen.parity.record', record.toString()
+                if (record) {
+                    ['fixes.worldGenThreadingIssues', 'fixes.vanillaWorldGenBugs', 'generalOptimizations.reduceAllocations',
+                     'generalOptimizations.optimizeNoiseSampling', 'generalOptimizations.optimizeScheduling', 'vanillaWorldGenOptimizations.optimizeRandomInstances',
+                     'vanillaWorldGenOptimizations.enabled', 'threadedLighting.enabled', 'threadedWorldGen.enabled'].each {
+                        property "fastchunkgen.config.override.$it", 'false'
+                    }
+                }
+                mods {
+                    "${mod_id}" {
+                        source sourceSets.test
+                    }
+                }
+            }
+        }
     }
 }
 
