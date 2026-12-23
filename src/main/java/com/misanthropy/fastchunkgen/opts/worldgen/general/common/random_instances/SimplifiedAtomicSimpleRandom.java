@@ -12,8 +12,8 @@ public class SimplifiedAtomicSimpleRandom extends LegacyRandomSource { // TODO [
     private long seed;
 
     public SimplifiedAtomicSimpleRandom(long seed) {
-        super(0);
-        this.seed = seed;
+        super(0L);
+        this.setSeed(seed);
     }
 
     @Override
@@ -28,6 +28,7 @@ public class SimplifiedAtomicSimpleRandom extends LegacyRandomSource { // TODO [
 
     @Override
     public void setSeed(long l) {
+        super.setSeed(l);
         this.seed = (l ^ MULTIPLIER) & SEED_MASK;
     }
 

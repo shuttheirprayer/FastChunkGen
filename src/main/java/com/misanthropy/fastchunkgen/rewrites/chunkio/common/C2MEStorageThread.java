@@ -11,7 +11,6 @@ import com.misanthropy.fastchunkgen.opts.chunkio.common.ConfigConstants;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StreamTagVisitor;
@@ -74,7 +73,7 @@ public class C2MEStorageThread extends Thread {
             this.wakeUp();
         }
     };
-    private final ObjectOpenHashSet<CompletableFuture<Void>> writeFutures = new ObjectOpenHashSet<>();
+    private int inFlightWrites = 0;
     private final Long2ObjectOpenHashMap<ObjectArrayList<CompletableFuture<Void>>> writeCompletions = new Long2ObjectOpenHashMap<>();
     private static final Either<CompoundTag, byte[]> CACHE_MISS = Either.right(new byte[0]);
     private final Object sync = new Object();
@@ -94,8 +93,6 @@ public class C2MEStorageThread extends Thread {
         while (true) {
             boolean hasWork = false;
             hasWork |= pollTasksSafely();
-
-            runWriteFutureGC();
 
             if (!hasWork) {
                 if (this.closing.get()) {
@@ -160,6 +157,7 @@ public class C2MEStorageThread extends Thread {
     }
 
     private void wakeUp() {
+        LockSupport.unpark(this);
         if (!this.waiting) return;
         synchronized (sync) {
             sync.notifyAll();
@@ -220,7 +218,6 @@ public class C2MEStorageThread extends Thread {
         this.bulkWrite = true;
         try {
             while (true) {
-                runWriteFutureGC();
                 if (handleTasks()) continue;
                 if (handlePendingReads()) continue;
                 if (handlePendingWrites()) continue;
@@ -411,26 +408,12 @@ public class C2MEStorageThread extends Thread {
         return false;
     }
 
-    private void runWriteFutureGC() {
-        this.writeFutures.removeIf(CompletableFuture::isDone);
-    }
-
     private void flushBacklog() {
-        while (!this.writeFutures.isEmpty()) {
+        while (this.inFlightWrites > 0 || !this.writeBacklog.isEmpty()) {
             while (writeBacklog()) ;
-            runWriteFutureGC();
-            final CompletableFuture<?>[] pending = new CompletableFuture[this.writeFutures.size()];
-            int index = 0;
-            for (CompletableFuture<Void> future : this.writeFutures) {
-                pending[index++] = future.exceptionally(unused -> null);
-            }
-            final CompletableFuture<Void> allFuture = CompletableFuture.allOf(pending);
-            while (!allFuture.isDone()) {
-                boolean hasWork = handleTasks();
-                hasWork = handlePendingReads() || hasWork;
-                if (!hasWork) LockSupport.parkNanos("Waiting for pending chunk writes", SPIN_PARK_NANOS);
-            }
-            runWriteFutureGC();
+            boolean hasWork = handleTasks();
+            hasWork = handlePendingReads() || hasWork;
+            if (!hasWork) LockSupport.parkNanos("Waiting for pending chunk writes", SPIN_PARK_NANOS);
         }
     }
 
@@ -484,7 +467,7 @@ public class C2MEStorageThread extends Thread {
             }
         } else {
             final Executor encoder = this.bulkWrite || this.closing.get() ? GlobalExecutors.executor : ENCODER;
-            final CompletableFuture<Void> future = CompletableFuture.supplyAsync(() -> {
+            CompletableFuture.supplyAsync(() -> {
                 try {
                     final RawByteArrayOutputStream out = new RawByteArrayOutputStream(8096);
                     // TODO [VanillaCopy] RegionFile.ChunkBuffer
@@ -520,6 +503,7 @@ public class C2MEStorageThread extends Thread {
                 this.cache.remove(pos);
                 return Boolean.TRUE;
             }, this.executor).handleAsync((written, throwable) -> {
+                this.inFlightWrites--;
                 if (throwable != null) {
                     LOGGER.error("Error writing chunk {}", new ChunkPos(pos), throwable);
                     completeWriteFutures(pos, throwable);
@@ -528,7 +512,7 @@ public class C2MEStorageThread extends Thread {
                 }
                 return (Void) null;
             }, this.executor);
-            this.writeFutures.add(future);
+            this.inFlightWrites++;
         }
     }
 

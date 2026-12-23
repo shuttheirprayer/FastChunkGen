@@ -1,5 +1,11 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import org.spongepowered.asm.mixin.injection.At;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.SurfaceWrites;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.level.chunk.ProtoChunk;
@@ -11,6 +17,8 @@ import java.util.EnumSet;
 
 @Mixin(ProtoChunk.class)
 public abstract class MixinProtoChunk implements SurfaceWrites.FastChunk {
+
+    @Unique private static final EnumSet<Heightmap.Types> FCG$NO_HEIGHTMAPS = EnumSet.noneOf(Heightmap.Types.class);
 
     @Unique private boolean fcg$heightsCached;
     @Unique private int fcg$minY;
@@ -60,6 +68,15 @@ public abstract class MixinProtoChunk implements SurfaceWrites.FastChunk {
         this.fcg$heightmaps = heightmaps;
         this.fcg$heightmapStatus = status;
         return heightmaps;
+    }
+
+    @WrapOperation(method = "setBlockState", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/ChunkStatus;heightmapsAfter()Ljava/util/EnumSet;"))
+    private EnumSet<Heightmap.Types> fcg$updateHeightmaps(ChunkStatus status, Operation<EnumSet<Heightmap.Types>> original, @Local(argsOnly = true) BlockPos pos, @Local(argsOnly = true) BlockState state) {
+        final Heightmap[] heightmaps = this.fcg$heightmapsAfter(status);
+        if (heightmaps == null) return original.call(status);
+        final int x = pos.getX() & 15, y = pos.getY(), z = pos.getZ() & 15;
+        for (Heightmap heightmap : heightmaps) heightmap.update(x, y, z, state);
+        return FCG$NO_HEIGHTMAPS;
     }
 
 }
