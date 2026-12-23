@@ -57,6 +57,9 @@ public class MixinPlugin extends ModuleMixinPlugin {
         if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.post_processing_setblock."))
             return Config.skipRedundantPostProcessSetBlock;
 
+        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.structures."))
+            return Config.optimizeStructureGeneration;
+
         if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.jigsaw_rewind."))
             return Config.rewindRepeatedJigsawElements && !ModUtil.isModLoaded("structure_layout_optimizer");
 

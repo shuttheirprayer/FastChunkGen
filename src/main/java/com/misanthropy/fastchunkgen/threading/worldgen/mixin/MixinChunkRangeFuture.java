@@ -1,10 +1,10 @@
 package com.misanthropy.fastchunkgen.threading.worldgen.mixin;
 
+import com.misanthropy.fastchunkgen.threading.worldgen.common.ReadyRanges;
 import com.misanthropy.fastchunkgen.threading.worldgen.common.UnloadedChunk;
 import com.mojang.datafixers.util.Either;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.ReportedException;
-import net.minecraft.Util;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.world.level.ChunkPos;
@@ -53,7 +53,7 @@ public abstract class MixinChunkRangeFuture {
                 holders.add(neighbour);
             }
         }
-        CompletableFuture<Either<List<ChunkAccess>, ChunkHolder.ChunkLoadingFailure>> range = Util.sequence(futures).thenApply(results -> {
+        CompletableFuture<Either<List<ChunkAccess>, ChunkHolder.ChunkLoadingFailure>> range = ReadyRanges.sequence(futures).thenApply(results -> {
             List<ChunkAccess> chunks = new ArrayList<>(results.size());
             int k = 0;
             for (Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure> either : results) {

@@ -29,6 +29,10 @@ public final class ShortcutVerify {
     public static final ShortcutVerify BLOCK_STATES = new ShortcutVerify("direct block states");
     public static final ShortcutVerify BIOME_ZOOM = new ShortcutVerify("mixed cell biomes");
 
+    public static final ShortcutVerify SPREAD = new ShortcutVerify("structure spread");
+    public static final ShortcutVerify COLLISION = new ShortcutVerify("piece collision");
+    public static final ShortcutVerify STEPS = new ShortcutVerify("structure steps");
+
     private ShortcutVerify(String name) {
         this.name = name;
     }

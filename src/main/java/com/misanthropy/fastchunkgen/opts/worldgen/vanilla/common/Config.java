@@ -50,6 +50,12 @@ public class Config {
             .comment("Skip the block write after a post-processing shape update that changed nothing.")
             .getBoolean(true, false);
 
+    public static final boolean optimizeStructureGeneration = new ConfigSystem.ConfigAccessor()
+            .key("vanillaWorldGenOptimizations.optimizeStructureGeneration")
+            .comment("Reuse structure decoration groups and random spread positions, and scan vanilla piece lists without iterators.")
+            .incompatibleMod("structure_omg_optimization", "*")
+            .getBoolean(true, false);
+
     public static final boolean rewindRepeatedJigsawElements = new ConfigSystem.ConfigAccessor()
             .key("vanillaWorldGenOptimizations.rewindRepeatedJigsawElements")
             .comment("A weighted jigsaw element that already failed to place fails again: skip the retry and only repeat its random number draws. Same structures. Stands down next to Structure Layout Optimizer, which already skips repeats.")

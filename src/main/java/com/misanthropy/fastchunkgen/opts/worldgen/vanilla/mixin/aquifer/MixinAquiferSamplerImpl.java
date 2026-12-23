@@ -88,6 +88,36 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
     @Unique
     private int[] fcg$maxFluidLevels;
 
+    @Unique
+    private final int[] fcg$centers = new int[36];
+    @Unique
+    private final long[] fcg$positions = new long[12];
+    @Unique
+    private int fcg$window = -1;
+
+    @Unique
+    private int[] fcg$centersFor(int l, int m, int n) {
+        int index = ((m - this.minGridY) * this.gridSizeZ + n - this.minGridZ) * this.gridSizeX + l - this.minGridX;
+        int[] centers = this.fcg$centers;
+        if (this.fcg$window != index) {
+            int i = 0;
+            for (int u = 0; u <= 1; ++u) {
+                for (int v = -1; v <= 1; ++v) {
+                    for (int w = 0; w <= 1; ++w) {
+                        long pos = this.fcg$location(l + u, m + v, n + w);
+                        this.fcg$positions[i] = pos;
+                        centers[i * 3] = (int) (pos >> WATER_LEVEL_MAGIC_2);
+                        centers[i * 3 + 1] = (int) ((pos << WATER_LEVEL_MAGIC_3) >> WATER_LEVEL_MAGIC_4);
+                        centers[i * 3 + 2] = (int) ((pos << WATER_LEVEL_MAGIC_5) >> WATER_LEVEL_MAGIC_6);
+                        ++i;
+                    }
+                }
+            }
+            this.fcg$window = index;
+        }
+        return centers;
+    }
+
     @Inject(method = "<init>", at = @At("RETURN"))
     private void onInit(CallbackInfo info) {
         this.randomInstance = RandomUtils.getRandom(this.positionalRandomFactory);
@@ -124,39 +154,23 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
                 int o = Integer.MAX_VALUE;
                 int p = Integer.MAX_VALUE;
                 int q = Integer.MAX_VALUE;
-                long r = 0L;
-                long s = 0L;
-                long t = 0L;
-
-                for (int u = 0; u <= 1; ++u) {
-                    for (int v = -1; v <= 1; ++v) {
-                        for (int w = 0; w <= 1; ++w) {
-                            long ac = this.fcg$location(l + u, m + v, n + w);
-
-                            int ad = (int) ((ac << WATER_LEVEL_MAGIC_1) >> WATER_LEVEL_MAGIC_2) - blockX; // C2ME - inline
-                            int ae = (int) ((ac << WATER_LEVEL_MAGIC_3) >> WATER_LEVEL_MAGIC_4) - blockY; // C2ME - inline
-                            int af = (int) ((ac << WATER_LEVEL_MAGIC_5) >> WATER_LEVEL_MAGIC_6) - blockZ; // C2ME - inline
-                            int ag = ad * ad + ae * ae + af * af;
-                            if (o >= ag) {
-                                t = s;
-                                s = r;
-                                r = ac;
-                                q = p;
-                                p = o;
-                                o = ag;
-                            } else if (p >= ag) {
-                                t = s;
-                                s = ac;
-                                q = p;
-                                p = ag;
-                            } else if (q >= ag) {
-                                t = ac;
-                                q = ag;
-                            }
-                        }
-                    }
+                int[] centers = this.fcg$centersFor(l, m, n);
+                for (int i = 0; i < 12; ++i) {
+                    int ad = centers[i * 3] - blockX;
+                    int ae = centers[i * 3 + 1] - blockY;
+                    int af = centers[i * 3 + 2] - blockZ;
+                    int candidate = ((ad * ad + ae * ae + af * af) << 4) | (11 - i);
+                    int next = Math.max(o, candidate);
+                    o = Math.min(o, candidate);
+                    q = Math.min(q, Math.max(p, next));
+                    p = Math.min(p, next);
                 }
-
+                long r = this.fcg$positions[11 - (o & 15)];
+                long s = this.fcg$positions[11 - (p & 15)];
+                long t = this.fcg$positions[11 - (q & 15)];
+                o >>>= 4;
+                p >>>= 4;
+                q >>>= 4;
                 Aquifer.FluidStatus fluidLevel2 = this.getAquiferStatus(r);
                 double e = 1.0 - Math.abs(p - o) / 25.0; // C2ME - inline
                 final BlockState fluidLevel2BlockState = fluidLevel2.at(blockY);
@@ -356,22 +370,14 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
     private boolean fcg$highAirFluidUpdate(int blockX, int blockY, int blockZ, int l, int m, int n) {
         int o = Integer.MAX_VALUE;
         int p = Integer.MAX_VALUE;
-        for (int u = 0; u <= 1; ++u) {
-            for (int v = -1; v <= 1; ++v) {
-                for (int w = 0; w <= 1; ++w) {
-                    long ac = this.fcg$location(l + u, m + v, n + w);
-                    int ad = (int) ((ac << WATER_LEVEL_MAGIC_1) >> WATER_LEVEL_MAGIC_2) - blockX;
-                    int ae = (int) ((ac << WATER_LEVEL_MAGIC_3) >> WATER_LEVEL_MAGIC_4) - blockY;
-                    int af = (int) ((ac << WATER_LEVEL_MAGIC_5) >> WATER_LEVEL_MAGIC_6) - blockZ;
-                    int ag = ad * ad + ae * ae + af * af;
-                    if (o >= ag) {
-                        p = o;
-                        o = ag;
-                    } else if (p >= ag) {
-                        p = ag;
-                    }
-                }
-            }
+        int[] centers = this.fcg$centersFor(l, m, n);
+        for (int i = 0; i < 12; ++i) {
+            int ad = centers[i * 3] - blockX;
+            int ae = centers[i * 3 + 1] - blockY;
+            int af = centers[i * 3 + 2] - blockZ;
+            int ag = ad * ad + ae * ae + af * af;
+            p = Math.min(p, Math.max(o, ag));
+            o = Math.min(o, ag);
         }
         return 1.0 - Math.abs(p - o) / 25.0 >= FLOWING_UPDATE_SIMULARITY;
     }
