@@ -16,7 +16,10 @@ public class Config {
 
     public static final boolean forgeChunkDataEventsOnMainThread = new ConfigSystem.ConfigAccessor()
             .key("ioSystem.forgeChunkDataEventsOnMainThread")
-            .comment("Fire Forge chunk data events and deserialize chunk capabilities on the server thread. Crash and data-loss risk on some mods.")
+            .comment("Fire Forge chunk data events and deserialize chunk capabilities on the server thread. Turning off risks crashes and data loss with some mods.")
             .getBoolean(true, true);
+
+    public static void init() {
+    }
 
 }

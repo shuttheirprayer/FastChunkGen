@@ -2,7 +2,6 @@ package com.misanthropy.fastchunkgen.base.common.config;
 
 import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
-import com.misanthropy.fastchunkgen.base.common.util.BooleanUtils;
 import com.misanthropy.fastchunkgen.base.common.util.ModUtil;
 import net.minecraftforge.fml.loading.FMLPaths;
 import net.minecraftforge.forgespi.language.IModInfo;
@@ -11,77 +10,84 @@ import org.apache.maven.artifact.versioning.VersionRange;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashSet;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
 import java.util.Iterator;
-import java.util.function.Supplier;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 public class ConfigSystem {
 
     public static final Logger LOGGER = LoggerFactory.getLogger("FastChunkGen Config System");
 
     private static final long CURRENT_CONFIG_VERSION = 3;
+    private static final String VERSION_KEY = "version";
+    private static final String DEFAULT = "default";
 
-    private static final Supplier<CommentedFileConfig> configSupplier =
-            () -> CommentedFileConfig.builder(FMLPaths.CONFIGDIR.get().resolve("fastchunkgen.toml"))
-                    .preserveInsertionOrder()
-                    .sync()
-                    .build();
+    private static final Map<String, Option<?>> OPTIONS = new ConcurrentHashMap<>();
+    private static final Map<String, String> DISABLED_BY_MODS = findOptionsDisabledByMods();
+    private static final CommentedFileConfig CONFIG = open(FMLPaths.CONFIGDIR.get().resolve("fastchunkgen.toml"));
 
-    private static final CommentedFileConfig CONFIG;
+    private static boolean keepUnknownKeys = false;
 
-    private static final HashSet<String> visitedConfig = new HashSet<>();
-
-    static {
-        CommentedFileConfig config = configSupplier.get();
+    private static CommentedFileConfig open(Path path) {
+        final CommentedFileConfig config = CommentedFileConfig.builder(path)
+                .preserveInsertionOrder()
+                .sync()
+                .build();
+        String problem = null;
         try {
             config.load();
+            final long version = config.getLongOrElse(VERSION_KEY, CURRENT_CONFIG_VERSION);
+            if (version != CURRENT_CONFIG_VERSION) {
+                problem = "its version is " + version + ", expected " + CURRENT_CONFIG_VERSION;
+            }
         } catch (Throwable t) {
-            config = configSupplier.get();
-            config.save();
+            problem = t.toString();
         }
-
-        Updaters.update(config);
-        if (config.getInt("version") != CURRENT_CONFIG_VERSION) {
+        if (problem != null) {
+            LOGGER.error("Cannot use {}, starting with default settings: {}", path, problem);
+            backUp(path);
             config.clear();
-            LOGGER.warn("Config version mismatch, resetting config");
-            config.set("version", CURRENT_CONFIG_VERSION);
         }
-
-        visitedConfig.add("version");
-
-        CONFIG = config;
+        config.set(VERSION_KEY, CURRENT_CONFIG_VERSION);
+        return config;
     }
 
-    public static boolean readBoolean(String key, boolean fallback) {
-        final Object value = CONFIG.get(key);
-        if (value instanceof Boolean b) return b;
-        final String raw = readString(key, null);
-        if (raw != null) {
-            if (raw.equalsIgnoreCase("true")) return true;
-            if (raw.equalsIgnoreCase("false")) return false;
+    private static void backUp(Path path) {
+        final Path backup = path.resolveSibling(path.getFileName() + ".bak");
+        try {
+            Files.copy(path, backup, StandardCopyOption.REPLACE_EXISTING);
+            LOGGER.error("The old settings were kept in {}", backup);
+        } catch (Throwable t) {
+            LOGGER.error("Could not copy the old settings to {}", backup, t);
         }
-        return fallback;
     }
 
-    public static long readLong(String key, long fallback) {
-        final Object value = CONFIG.get(key);
-        if (value instanceof Number n) return n.longValue();
-        final String raw = readString(key, null);
-        if (raw != null) {
-            try {
-                return Long.parseLong(raw.trim());
-            } catch (NumberFormatException ignored) {
+    private static Map<String, String> findOptionsDisabledByMods() {
+        final Map<String, String> reasons = new HashMap<>();
+        for (IModInfo mod : ModUtil.getModInfoList()) {
+            if (mod.getModProperties().get("fastchunkgen:incompatibleConfig") instanceof List<?> keys) {
+                final String reason = String.format("Incompatible with %s@%s (defined in %s)", mod.getModId(), mod.getVersion(), mod.getModId());
+                for (Object key : keys) {
+                    reasons.merge(String.valueOf(key), reason, (a, b) -> a + "\n " + b);
+                }
             }
         }
-        return fallback;
+        return reasons;
     }
 
-    public static String readString(String key, String fallback) {
-        final Object value = CONFIG.get(key);
-        if (value == null) return fallback;
-        if (value instanceof Enum<?> e) return e.name();
-        final String raw = String.valueOf(value);
-        return raw.equals("default") ? fallback : raw;
+    @SuppressWarnings("unchecked")
+    public static <T> T read(String key) {
+        final Option<T> option = (Option<T>) OPTIONS.get(key);
+        final Object stored = CONFIG.get(key);
+        final T value = stored != null ? option.parse(stored) : null;
+        return value != null ? value : option.def();
     }
 
     public static void write(String key, Object value) {
@@ -89,33 +95,49 @@ public class ConfigSystem {
     }
 
     public static void saveToDisk() {
-        CONFIG.save();
+        try {
+            CONFIG.save();
+        } catch (Throwable t) {
+            LOGGER.error("Could not save {}", CONFIG.getNioPath(), t);
+        }
     }
 
-    private static final int MINIMUM_EXPECTED_KEYS = 24;
+    public static void keepUnknownKeys() {
+        keepUnknownKeys = true;
+    }
 
     public static void flushConfig() {
-        if (visitedConfig.size() < MINIMUM_EXPECTED_KEYS) {
-            LOGGER.warn("Only {} config keys were registered, skipping cleanup to avoid discarding settings", visitedConfig.size());
+        if (keepUnknownKeys) {
+            LOGGER.warn("Not every module could be loaded, skipping config cleanup to avoid discarding settings");
         } else {
             purgeUnusedRecursively("", CONFIG);
         }
-        CONFIG.save();
+        saveToDisk();
     }
 
     private static void purgeUnusedRecursively(String prefix, CommentedConfig config) {
         for (Iterator<? extends CommentedConfig.Entry> iterator = config.entrySet().iterator(); iterator.hasNext(); ) {
-            CommentedConfig.Entry entry = iterator.next();
-            final String key = prefix + "." + entry.getKey();
+            final CommentedConfig.Entry entry = iterator.next();
+            final String key = prefix + entry.getKey();
             if (entry.getValue() instanceof CommentedConfig child) {
-                purgeUnusedRecursively(key, child);
-                if (child.isEmpty()) {
-                    LOGGER.info("Removing config entry {} because it is not used", key);
-                    iterator.remove();
-                }
-            } else if (!visitedConfig.contains(key.substring(".".length()))) {
-                LOGGER.info("Removing config entry {} because it is not used", key);
-                iterator.remove();
+                purgeUnusedRecursively(key + ".", child);
+                if (!child.isEmpty()) continue;
+            } else if (key.equals(VERSION_KEY) || OPTIONS.containsKey(key)) {
+                continue;
+            }
+            LOGGER.info("Removing config entry {} because it is not used", key);
+            iterator.remove();
+        }
+    }
+
+    private record Option<T>(T def, Function<Object, T> parser) {
+
+        T parse(Object raw) {
+            if (raw.equals(DEFAULT)) return this.def;
+            try {
+                return this.parser.apply(raw);
+            } catch (IllegalArgumentException e) {
+                return null;
             }
         }
     }
@@ -132,7 +154,6 @@ public class ConfigSystem {
 
         public ConfigAccessor key(String key) {
             this.key = key;
-            markVisited();
             return this;
         }
 
@@ -165,146 +186,54 @@ public class ConfigSystem {
         }
 
         public long getLong(long def, long incompatibleDef, LongChecks... checks) {
-            findModDefinedIncompatibility();
-            final String systemPropertyOverride = getSystemPropertyOverride();
-            final Object configured = systemPropertyOverride != null ? systemPropertyOverride : CONFIG.get(this.key);
-            boolean isDefaultValue;
-            if (configured != null) {
-                if (String.valueOf(configured).equals("default")) { // default placeholder
-                    isDefaultValue = true;
-                } else if (!(configured instanceof Number)) { // try to fix config
-                    try {
-                        CONFIG.set(this.key, Long.valueOf(String.valueOf(configured)));
-                        isDefaultValue = false;
-                    } catch (NumberFormatException e) {
-                        LOGGER.warn("Invalid configured value: {} -> {}", this.key, configured);
-                        CONFIG.remove(this.key);
-                        isDefaultValue = true;
-                    }
-                } else {
-                    isDefaultValue = false;
+            return get(def, incompatibleDef, raw -> {
+                final long value = raw instanceof Number number ? number.longValue() : Long.parseLong(raw.toString().trim());
+                for (LongChecks check : checks) {
+                    if (!check.test(value)) return null;
                 }
-            } else {
-                isDefaultValue = true;
-            }
-            generateDefaultEntry(def, incompatibleDef);
-
-            if (this.incompatibilityDetected) return incompatibleDef;
-            long configLong = isDefaultValue ? def : CONFIG.getLong(this.key);
-            if (checkConfig(configLong, checks)) {
-                return configLong;
-            } else {
-                CONFIG.remove(this.key);
-                generateDefaultEntry(def, incompatibleDef);
-                return def;
-            }
-        }
-
-        private boolean checkConfig(long value, LongChecks... checks) {
-            for (LongChecks check : checks) {
-                if (!check.test(value)) return false;
-            }
-            return true;
+                return value;
+            });
         }
 
         public boolean getBoolean(boolean def, boolean incompatibleDef) {
-            findModDefinedIncompatibility();
-            final String systemPropertyOverride = getSystemPropertyOverride();
-            final Object configured = systemPropertyOverride != null ? systemPropertyOverride : CONFIG.get(this.key);
-            boolean isDefaultValue;
-            if (configured != null) {
-                if (String.valueOf(configured).equals("default")) { // default placeholder
-                    isDefaultValue = true;
-                } else if (!(configured instanceof Boolean)) { // try to fix config
-                    try {
-                        CONFIG.set(this.key, BooleanUtils.parseBoolean(String.valueOf(configured)));
-                        isDefaultValue = false;
-                    } catch (BooleanUtils.BooleanFormatException e) {
-                        LOGGER.warn("Invalid configured value: {} -> {}", this.key, configured);
-                        CONFIG.remove(this.key);
-                        isDefaultValue = true;
-                    }
-                } else {
-                    isDefaultValue = false;
-                }
-            } else {
-                isDefaultValue = true;
-            }
-            generateDefaultEntry(def, incompatibleDef);
-
-            return this.incompatibilityDetected ? incompatibleDef : (isDefaultValue ? def : CONFIG.get(this.key));
+            return get(def, incompatibleDef, raw -> switch (raw.toString().trim().toLowerCase(Locale.ROOT)) {
+                case "true" -> true;
+                case "false" -> false;
+                default -> null;
+            });
         }
 
         public <T extends Enum<T>> T getEnum(Class<T> enumClass, T def, T incompatibleDef) {
-            findModDefinedIncompatibility();
-            final String systemPropertyOverride = getSystemPropertyOverride();
-            final Object configured = systemPropertyOverride != null ? systemPropertyOverride : CONFIG.get(this.key);
-            boolean isDefaultValue;
-            if (configured != null) {
-                if (String.valueOf(configured).equals("default")) {
-                    isDefaultValue = true;
-                } else {
-                    try {
-                        CONFIG.set(this.key, Enum.valueOf(enumClass, String.valueOf(configured)));
-                        isDefaultValue = false;
-                    } catch (IllegalArgumentException e) {
-                        LOGGER.warn("Invalid configured value: {} -> {}", this.key, configured);
-                        CONFIG.remove(this.key);
-                        isDefaultValue = true;
-                    }
-                }
-            } else {
-                isDefaultValue = true;
-            }
-            generateDefaultEntry(def, incompatibleDef);
-
-            return this.incompatibilityDetected ? incompatibleDef : (isDefaultValue ? def : CONFIG.getEnum(this.key, enumClass));
+            return get(def, incompatibleDef, raw -> Enum.valueOf(enumClass, raw.toString().trim().toUpperCase(Locale.ROOT)));
         }
 
-        public String getString(String def, String incompatibleDef) {
-            findModDefinedIncompatibility();
-            final String systemPropertyOverride = getSystemPropertyOverride();
-            final Object configured = systemPropertyOverride != null ? systemPropertyOverride : CONFIG.get(this.key);
-            boolean isDefaultValue;
-            if (configured != null) {
-                if (String.valueOf(configured).equals("default")) { // default placeholder
-                    isDefaultValue = true;
-                } else if (!(configured instanceof String)) { // try to fix config
-                    CONFIG.set(this.key, String.valueOf(configured));
-                    isDefaultValue = false;
-                } else {
-                    isDefaultValue = false;
-                }
-            } else {
-                isDefaultValue = true;
-            }
-            generateDefaultEntry(def, incompatibleDef);
+        private <T> T get(T def, T incompatibleDef, Function<Object, T> parser) {
+            final Option<T> option = new Option<>(def, parser);
+            OPTIONS.put(this.key, option);
+            final String disabledByMods = DISABLED_BY_MODS.get(this.key);
+            if (disabledByMods != null) disableConfigWithReason(disabledByMods);
 
-            return this.incompatibilityDetected ? incompatibleDef : (isDefaultValue ? def : CONFIG.get(this.key));
+            T value = parse(option, CONFIG.get(this.key));
+            if (value == null) {
+                CONFIG.set(this.key, DEFAULT);
+                value = def;
+            }
+            CONFIG.setComment(this.key, describe(def, incompatibleDef));
+
+            final String override = System.getProperty(propertyPrefix + this.key);
+            final T overridden = parse(option, override);
+            if (overridden != null) {
+                LOGGER.info("Setting {} to {} (defined in system property)", this.key, override);
+                value = overridden;
+            }
+            return this.incompatibilityDetected ? incompatibleDef : value;
         }
 
-        private void findModDefinedIncompatibility() {
-            for (IModInfo modInfo : ModUtil.getModInfoList()) {
-                Object incompatibilitiesValue = modInfo.getModProperties().get("fastchunkgen:incompatibleConfig");
-                if (incompatibilitiesValue instanceof java.util.List) {
-                    @SuppressWarnings("unchecked")
-                    java.util.List<String> incompatibilities = (java.util.List<String>) incompatibilitiesValue;
-                    for (String value : incompatibilities) {
-                        if (value.equals(this.key)) {
-                            final String reason = String.format("Incompatible with %s@%s (defined in %s)",
-                                    modInfo.getModId(), modInfo.getVersion().toString(), modInfo.getModId());
-                            disableConfigWithReason(reason);
-                        }
-                    }
-                }
-            }
-
-        }
-
-        private String getSystemPropertyOverride() {
-            final String property = System.getProperty(propertyPrefix + this.key);
-            if (property != null) LOGGER.info("Setting {} to {} (defined in system property)", this.key, property);
-            return property;
+        private <T> T parse(Option<T> option, Object raw) {
+            if (raw == null) return null;
+            final T value = option.parse(raw);
+            if (value == null) LOGGER.warn("Invalid configured value: {} -> {}", this.key, raw);
+            return value;
         }
 
         private void disableConfigWithReason(String reason) {
@@ -317,45 +246,29 @@ public class ConfigSystem {
             }
         }
 
-        private void generateDefaultEntry(Object def, Object incompatibleDef) {
-            if (!CONFIG.contains(this.key)) {
-                CONFIG.set(this.key, "default");
-            }
-            final String comment = String.format(" (Default: %s) %s", def, this.comment.replace("\n", "\n "));
-            if (this.incompatibilityDetected) {
-                CONFIG.setComment(this.key, String.format("%s\n Set to %s for the following reasons: %s ", comment, incompatibleDef, this.incompatibilityReason));
-            } else {
-                CONFIG.setComment(this.key, comment);
-            }
-        }
-
-        private void markVisited() {
-            visitedConfig.add(this.key);
+        private String describe(Object def, Object incompatibleDef) {
+            final String description = String.format(" (Default: %s) %s", def, this.comment.replace("\n", "\n "));
+            if (!this.incompatibilityDetected) return description;
+            return String.format("%s\n Set to %s for the following reasons: %s ", description, incompatibleDef, this.incompatibilityReason);
         }
     }
 
     public enum LongChecks {
-        THREAD_COUNT() {
-            @Override
-            public boolean test(long value) {
-                return value >= 1 && value <= 0x7fff;
-            }
-        },
-        VIEW_DISTANCE() {
-            @Override
-            public boolean test(long value) {
-                return value >= 32 && value <= 125;
-            }
-        },
-        POSITIVE_VALUES_ONLY() {
-            @Override
-            public boolean test(long value) {
-                return value >= 1;
-            }
-        };
+        THREAD_COUNT(1, 0x7fff),
+        VIEW_DISTANCE(32, 125),
+        POSITIVE_VALUES_ONLY(1, Long.MAX_VALUE);
 
-        public abstract boolean test(long value);
+        private final long min;
+        private final long max;
 
+        LongChecks(long min, long max) {
+            this.min = min;
+            this.max = max;
+        }
+
+        public boolean test(long value) {
+            return value >= this.min && value <= this.max;
+        }
     }
 
 }

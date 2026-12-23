@@ -1,8 +1,8 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
-issueTrackerURL = "https://github.com/Linggango/FastChunkGen/issues"
-displayURL = "https://github.com/Linggango/FastChunkGen"
+issueTrackerURL = "https://github.com/shuttheirprayer/FastChunkGen/issues"
+displayURL = "https://github.com/shuttheirprayer/FastChunkGen"
 
 [[mods]]
 modId = "${mod_id}"
@@ -10,6 +10,7 @@ version = "${mod_version}"
 displayName = "${mod_name}"
 authors = "${mod_authors}"
 logoFile = "pack.png"
+displayTest = "IGNORE_SERVER_VERSION"
 description = '''${mod_description}'''
 
 [[dependencies."${mod_id}"]]

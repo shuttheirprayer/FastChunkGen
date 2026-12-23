@@ -3,75 +3,52 @@ package com.misanthropy.fastchunkgen.client.embeddium;
 import com.misanthropy.fastchunkgen.base.common.config.ConfigSystem;
 import me.jellysquid.mods.sodium.client.gui.options.OptionFlag;
 import me.jellysquid.mods.sodium.client.gui.options.OptionImpl;
+import me.jellysquid.mods.sodium.client.gui.options.control.Control;
 import me.jellysquid.mods.sodium.client.gui.options.control.ControlValueFormatter;
 import me.jellysquid.mods.sodium.client.gui.options.control.CyclingControl;
 import me.jellysquid.mods.sodium.client.gui.options.control.SliderControl;
 import me.jellysquid.mods.sodium.client.gui.options.control.TickBoxControl;
 import net.minecraft.network.chat.Component;
 
+import java.util.function.Function;
+import java.util.function.Supplier;
+
 class OptionFactory {
 
-    private static Component name(String key) {
-        return Component.translatableWithFallback("fastchunkgen.option." + key, OptionText.name(key));
+    static Component text(String suffix) {
+        return Component.translatable("fastchunkgen.option." + suffix);
     }
 
-    private static Component tooltip(String key) {
-        return Component.translatableWithFallback("fastchunkgen.option." + key + ".tooltip", OptionText.tooltip(key));
+    static OptionImpl<Void, Boolean> bool(String key) {
+        return create(key, boolean.class, TickBoxControl::new, () -> ConfigSystem.read(key), value -> value);
     }
 
-    static OptionImpl<Void, Boolean> bool(String key, boolean fallback) {
-        return OptionImpl.createBuilder(boolean.class, OptionStore.INSTANCE)
-                .setName(name(key))
-                .setTooltip(tooltip(key))
-                .setControl(TickBoxControl::new)
-                .setBinding((data, value) -> ConfigSystem.write(key, value),
-                        data -> ConfigSystem.readBoolean(key, fallback))
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
-                .build();
+    static OptionImpl<Void, Integer> slider(String key, int min, int max, int step, ControlValueFormatter formatter) {
+        return create(key, int.class, option -> new SliderControl(option, min, max, step, formatter),
+                () -> (int) Math.min(max, Math.max(min, ConfigSystem.<Long>read(key))), Integer::longValue);
     }
 
-    static OptionImpl<Void, Integer> sliderDisabledAtZero(String key, long fallback, int max, int step, ControlValueFormatter formatter) {
-        return OptionImpl.createBuilder(int.class, OptionStore.INSTANCE)
-                .setName(name(key))
-                .setTooltip(tooltip(key))
-                .setControl(option -> new SliderControl(option, 0, max, step, formatter))
-                .setBinding((data, value) -> ConfigSystem.write(key, value == 0 ? -1L : value.longValue()),
-                        data -> {
-                            final long stored = ConfigSystem.readLong(key, fallback);
-                            if (stored < 0) return 0;
-                            return (int) Math.min(max, stored);
-                        })
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
-                .build();
+    static OptionImpl<Void, Integer> sliderDisabledAtZero(String key, int max, int step, ControlValueFormatter formatter) {
+        return create(key, int.class, option -> new SliderControl(option, 0, max, step, formatter),
+                () -> (int) Math.min(max, Math.max(0, ConfigSystem.<Long>read(key))), value -> value == 0 ? -1L : value.longValue());
     }
 
-    static OptionImpl<Void, Integer> slider(String key, long fallback, int min, int max, int step, ControlValueFormatter formatter) {
-        if ((max - min) % step != 0) {
-            throw new IllegalArgumentException("Slider range for " + key + " is not divisible by its step");
+    static <E extends Enum<E>> OptionImpl<Void, E> cycling(String key, Class<E> type) {
+        final E[] values = type.getEnumConstants();
+        final Component[] labels = new Component[values.length];
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = text(key + "." + values[i].name());
         }
-        return OptionImpl.createBuilder(int.class, OptionStore.INSTANCE)
-                .setName(name(key))
-                .setTooltip(tooltip(key))
-                .setControl(option -> new SliderControl(option, min, max, step, formatter))
-                .setBinding((data, value) -> ConfigSystem.write(key, value.longValue()),
-                        data -> (int) Math.min(max, Math.max(min, ConfigSystem.readLong(key, fallback))))
-                .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
-                .build();
+        return create(key, type, option -> new CyclingControl<>(option, type, labels), () -> ConfigSystem.read(key), Enum::name);
     }
 
-    static <E extends Enum<E>> OptionImpl<Void, E> cycling(String key, Class<E> type, E fallback, Component[] labels) {
+    private static <T> OptionImpl<Void, T> create(String key, Class<T> type, Function<OptionImpl<Void, T>, Control<T>> control,
+                                                  Supplier<T> stored, Function<T, Object> toStored) {
         return OptionImpl.createBuilder(type, OptionStore.INSTANCE)
-                .setName(name(key))
-                .setTooltip(tooltip(key))
-                .setControl(option -> new CyclingControl<>(option, type, labels))
-                .setBinding((data, value) -> ConfigSystem.write(key, value.name()),
-                        data -> {
-                            try {
-                                return Enum.valueOf(type, ConfigSystem.readString(key, fallback.name()));
-                            } catch (IllegalArgumentException e) {
-                                return fallback;
-                            }
-                        })
+                .setName(text(key))
+                .setTooltip(text(key + ".tooltip"))
+                .setControl(control)
+                .setBinding((data, value) -> ConfigSystem.write(key, toStored.apply(value)), data -> stored.get())
                 .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                 .build();
     }

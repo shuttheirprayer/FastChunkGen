@@ -112,4 +112,7 @@ public class Config {
             .comment("Drop a chunk's cave carving masks once its features are placed instead of keeping them until the chunk is finished. Features are the last step that reads them, and an unfinished chunk keeps two of them, 24 KB, for as long as it waits at the edge of the loaded area.")
             .getBoolean(true, false);
 
+    public static void init() {
+    }
+
 }

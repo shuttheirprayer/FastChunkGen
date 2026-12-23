@@ -1,6 +1,7 @@
 package com.misanthropy.fastchunkgen.threading.chunkio;
 
 import com.misanthropy.fastchunkgen.base.common.config.ConfigSystem;
+import com.misanthropy.fastchunkgen.threading.chunkio.common.Config;
 
 public class ModuleEntryPoint {
 
@@ -11,5 +12,9 @@ public class ModuleEntryPoint {
             // anyone reading this, don't even use hariums mods to begin with.
             .incompatibleMod("harium", "*")
             .getBoolean(true, false);
+
+    static {
+        Config.init();
+    }
 
 }

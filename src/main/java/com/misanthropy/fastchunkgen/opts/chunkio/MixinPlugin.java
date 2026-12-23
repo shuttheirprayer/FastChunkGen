@@ -6,18 +6,12 @@ import com.misanthropy.fastchunkgen.opts.chunkio.common.Config;
 public class MixinPlugin extends ModuleMixinPlugin {
 
     @Override
-    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!super.shouldApplyMixin(targetClassName, mixinClassName)) return false;
-
-        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.chunkio.mixin.compression.modify_default_chunk_compression"))
-            return Config.chunkStreamVersion != -1;
-
-        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.chunkio.mixin.skip_missing_external_chunk_delete."))
-            return Config.skipMissingExternalChunkDelete;
-
-        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.opts.chunkio.mixin.direct_block_states."))
-            return Config.directBlockStateEncoding;
-
-        return true;
+    protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
+        return switch (group) {
+            case "compression.modify_default_chunk_compression" -> Config.chunkStreamVersion != -1;
+            case "skip_missing_external_chunk_delete" -> Config.skipMissingExternalChunkDelete;
+            case "direct_block_states" -> Config.directBlockStateEncoding;
+            default -> true;
+        };
     }
 }

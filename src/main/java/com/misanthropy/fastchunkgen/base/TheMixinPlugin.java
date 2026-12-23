@@ -8,14 +8,7 @@ import com.misanthropy.fastchunkgen.base.common.ModuleMixinPlugin;
 public final class TheMixinPlugin extends ModuleMixinPlugin {
 
     @Override
-    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!super.shouldApplyMixin(targetClassName, mixinClassName)) {
-            return false;
-        }
-
-        if (mixinClassName.startsWith("com.misanthropy.fastchunkgen.base.mixin.util.log4j2shutdownhookisnomore."))
-            return ModuleEntryPoint.disableLoggingShutdownHook;
-
-        return true;
+    protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
+        return !group.equals("util.log4j2shutdownhookisnomore") || ModuleEntryPoint.disableLoggingShutdownHook;
     }
 }

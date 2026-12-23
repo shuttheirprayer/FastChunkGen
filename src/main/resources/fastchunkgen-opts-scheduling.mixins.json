@@ -2,7 +2,7 @@
   "parent": "fastchunkgen.mixins.json",
   "required": true,
   "package": "com.misanthropy.fastchunkgen.opts.scheduling.mixin",
-  "plugin": "com.misanthropy.fastchunkgen.opts.scheduling.mixin.MixinPlugin",
+  "plugin": "com.misanthropy.fastchunkgen.opts.scheduling.MixinPlugin",
   "refmap": "fastchunkgen.refmap.json",
   "mixins": [
     "fix_unload.MixinThreadedAnvilChunkStorage",

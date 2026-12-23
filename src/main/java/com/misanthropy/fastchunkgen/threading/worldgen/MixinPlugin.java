@@ -6,12 +6,7 @@ import com.misanthropy.fastchunkgen.threading.worldgen.common.Config;
 public class MixinPlugin extends ModuleMixinPlugin {
 
     @Override
-    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!super.shouldApplyMixin(targetClassName, mixinClassName)) return false;
-
-        if (mixinClassName.equals("com.misanthropy.fastchunkgen.threading.worldgen.mixin.MixinChunkRegion"))
-            return Config.debugReducedLockRadius;
-
-        return true;
+    protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
+        return !mixinName.equals("MixinChunkRegion") || Config.debugReducedLockRadius;
     }
 }

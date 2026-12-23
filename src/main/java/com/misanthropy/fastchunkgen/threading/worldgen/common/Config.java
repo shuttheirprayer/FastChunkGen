@@ -22,7 +22,7 @@ public class Config {
             .key("threadedWorldGen.asyncScheduling")
             .comment("Schedule generation tasks off the server thread.")
             .getBoolean(true, false)
-            && !ModCompat.isModernFixFeatureEnabled("mixin.perf.release_protochunks");
+            && !ModCompat.isModernFixFeatureEnabled(ModCompat.MODERNFIX_RELEASE_PROTOCHUNKS);
 
     public static final boolean allowGenerationCancellation = new ConfigSystem.ConfigAccessor()
             .key("threadedWorldGen.allowGenerationCancellation")

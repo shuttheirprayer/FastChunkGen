@@ -1,6 +1,7 @@
 package com.misanthropy.fastchunkgen.base.common;
 
 import com.llamalad7.mixinextras.MixinExtrasBootstrap;
+import com.misanthropy.fastchunkgen.base.common.config.ConfigSystem;
 import org.objectweb.asm.tree.ClassNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,7 +9,6 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 import java.lang.reflect.Field;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -16,27 +16,24 @@ public class ModuleMixinPlugin implements IMixinConfigPlugin {
 
     static final Logger LOGGER = LoggerFactory.getLogger("FastChunkGen Modules Manager");
 
-    protected boolean isEnabled = true;
+    private boolean isEnabled = true;
+    private int groupStart;
 
     @Override
     public void onLoad(String mixinPackage) {
         MixinExtrasBootstrap.init();
         LOGGER.info("Initializing {}", mixinPackage);
-        final String[] split = mixinPackage.split("\\.");
-        final String targetClass = String.join(".", Arrays.copyOf(split, split.length - 1)) + ".ModuleEntryPoint";
+        this.groupStart = mixinPackage.length() + 1;
+        final String entryPoint = mixinPackage.substring(0, mixinPackage.lastIndexOf('.')) + ".ModuleEntryPoint";
         try {
-            final Class<?> entryPoint = Class.forName(targetClass);
-            try {
-                final Field enabled = entryPoint.getDeclaredField("enabled");
-                enabled.setAccessible(true);
-                isEnabled = (boolean) enabled.get(null);
-            } catch (Throwable t) {
-                LOGGER.warn("Unable to detect enabled state for module entrypoint: {}", targetClass, t);
-            }
+            final Field enabled = Class.forName(entryPoint).getDeclaredField("enabled");
+            enabled.setAccessible(true);
+            this.isEnabled = enabled.getBoolean(null);
         } catch (Throwable t) {
-            LOGGER.warn("Error loading module entrypoint: {}", targetClass, t);
+            LOGGER.warn("Error loading module entrypoint: {}", entryPoint, t);
+            ConfigSystem.keepUnknownKeys();
         }
-        if (!isEnabled) {
+        if (!this.isEnabled) {
             LOGGER.info("Disabling {}", mixinPackage);
         }
     }
@@ -47,8 +44,15 @@ public class ModuleMixinPlugin implements IMixinConfigPlugin {
     }
 
     @Override
-    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        return isEnabled;
+    public final boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (!this.isEnabled) return false;
+        final int groupEnd = mixinClassName.lastIndexOf('.');
+        final String group = groupEnd > this.groupStart ? mixinClassName.substring(this.groupStart, groupEnd) : "";
+        return isMixinEnabled(group, mixinClassName.substring(groupEnd + 1), targetClassName);
+    }
+
+    protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
+        return true;
     }
 
     @Override

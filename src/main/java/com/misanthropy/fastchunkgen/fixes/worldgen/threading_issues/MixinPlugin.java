@@ -17,14 +17,14 @@ import org.spongepowered.asm.service.MixinService;
 public class MixinPlugin extends ModuleMixinPlugin {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FastChunkGen WorldGen Fixes");
-    private static final String LOST_CITIES_CACHE_MIXIN = "MixinLostCitiesBoundedCache";
 
     @Override
-    public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (!super.shouldApplyMixin(targetClassName, mixinClassName)) return false;
-        if (mixinClassName.endsWith(LOST_CITIES_CACHE_MIXIN)) return !ModUtil.isModLoaded("lc2h") && hasLegacyLostCitiesCache(targetClassName);
-        if (mixinClassName.endsWith("MixinDataFixerTypeFailure")) return Config.releaseFailedDataFixerRewrites;
-        return true;
+    protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
+        return switch (mixinName) {
+            case "MixinLostCitiesBoundedCache" -> !ModUtil.isModLoaded("lc2h") && hasLegacyLostCitiesCache(targetClassName);
+            case "MixinDataFixerTypeFailure" -> Config.releaseFailedDataFixerRewrites;
+            default -> true;
+        };
     }
 
     private static boolean hasLegacyLostCitiesCache(String targetClassName) {
