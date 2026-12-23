@@ -120,7 +120,7 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
 
     @Inject(method = "<init>", at = @At("RETURN"))
     private void onInit(CallbackInfo info) {
-        this.randomInstance = RandomUtils.getRandom(this.positionalRandomFactory);
+        this.randomInstance = RandomUtils.reusableFor(this.positionalRandomFactory);
         this.fcg$maxFluidLevels = new int[this.aquiferLocationCache.length];
         Arrays.fill(this.fcg$maxFluidLevels, Integer.MIN_VALUE);
     }
@@ -338,10 +338,10 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
         long location = this.aquiferLocationCache[index];
         if (location == Long.MAX_VALUE) {
             // C2ME - reuse random instance
-            RandomUtils.derive(this.positionalRandomFactory, this.randomInstance, x, y, z);
-            final int i1 = randomInstance.nextInt(10);
-            final int i2 = randomInstance.nextInt(9);
-            final int i3 = randomInstance.nextInt(10);
+            final RandomSource random = RandomUtils.at(this.positionalRandomFactory, this.randomInstance, x, y, z);
+            final int i1 = random.nextInt(10);
+            final int i2 = random.nextInt(9);
+            final int i3 = random.nextInt(10);
             location = BlockPos.asLong(x * 16 + i1, y * 12 + i2, z * 16 + i3);
             this.aquiferLocationCache[index] = location;
         }

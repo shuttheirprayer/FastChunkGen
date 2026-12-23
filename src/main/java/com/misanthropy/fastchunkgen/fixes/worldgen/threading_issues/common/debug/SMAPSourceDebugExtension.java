@@ -36,20 +36,12 @@
 package com.misanthropy.fastchunkgen.fixes.worldgen.threading_issues.common.debug;
 
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
-import net.minecraftforge.fml.loading.FMLPaths;
 import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.service.MixinService;
 
-import java.net.MalformedURLException;
-import java.net.URISyntaxException;
-import java.net.URL;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.security.CodeSource;
-import java.security.ProtectionDomain;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -99,7 +91,6 @@ public class SMAPSourceDebugExtension {
                     FileInfo inputFileInfo = smap.fileinfo.get(inputLineInfo[0]);
                     if (inputFileInfo != null) {
                         final IMixinInfo mixin = findMixin(inputFileInfo.path);
-                        final String classSource = findClassSource(className);
                         newFrame = new StackTraceElement(
                                 elements[i].getClassLoaderName(), elements[i].getModuleName(), elements[i].getModuleVersion(),
                                 elements[i].getClassName(), elements[i].getMethodName(),
@@ -157,52 +148,6 @@ public class SMAPSourceDebugExtension {
         return smap;
     }
 
-
-
-    private static String findClassSource(String className) {
-        final Class<?> clazz;
-        try {
-            clazz = Class.forName(className, false, SMAPSourceDebugExtension.class.getClassLoader());
-        } catch (ClassNotFoundException e) {
-            return null;
-        }
-
-        ProtectionDomain protectionDomain = clazz.getProtectionDomain();
-        if (protectionDomain == null) return null;
-        CodeSource codeSource = protectionDomain.getCodeSource();
-        if (codeSource == null) return null;
-        URL url = codeSource.getLocation();
-        if (url == null) return null;
-
-        Path path;
-        try {
-            path = switch (url.getProtocol()) {
-                case "file" -> Paths.get(url.toURI());
-                case "jar" -> Paths.get(new URL(url.getPath()).getPath().split("!")[0]);
-                default -> null;
-            };
-        } catch (MalformedURLException | URISyntaxException e) {
-            return null;
-        }
-        if (path == null) return null;
-        final Path gameDir = FMLPaths.GAMEDIR.get().toAbsolutePath().normalize();
-        return gameDir.relativize(path).toString();
-    }
-
-    public static IMixinInfo getMixinConfigFor(String className, int lineNumber, Map<String, SMAPSourceDebugExtension> cache) {
-        final SMAPSourceDebugExtension smap = getSMAPSourceDebugExtension(className, cache);
-        if (smap != null) {
-            int[] inputLineInfo = smap.reverseLineMapping.get(lineNumber);
-            if (inputLineInfo != null) {
-                FileInfo inputFileInfo = smap.fileinfo.get(inputLineInfo[0]);
-                if (inputFileInfo != null) {
-                    return findMixin(inputFileInfo.path);
-                }
-            }
-        }
-        return null;
-    }
-
     private static String findBestName(String name, String path, String fallback) {
         if (path != null) return path;
         if (name != null && !name.equals("null")) return name;
@@ -221,7 +166,7 @@ public class SMAPSourceDebugExtension {
         return null;
     }
 
-    private final String generatedFileName, firstStratum;
+    private final String generatedFileName;
     private final Map<Integer, FileInfo> fileinfo = new HashMap<Integer, FileInfo>();
     private final Map<Integer, int[]> reverseLineMapping = new HashMap<Integer, int[]>();
 
@@ -232,7 +177,6 @@ public class SMAPSourceDebugExtension {
         if (!lines[0].equals("SMAP") || !lines[3].startsWith("*S ") || !lines[4].equals("*F"))
             throw new IllegalArgumentException(value);
         generatedFileName = lines[1];
-        firstStratum = lines[3].substring(3);
         int idx = 5;
         while (!lines[idx].startsWith("*")) {
             String infoline = lines[idx++], path = null;

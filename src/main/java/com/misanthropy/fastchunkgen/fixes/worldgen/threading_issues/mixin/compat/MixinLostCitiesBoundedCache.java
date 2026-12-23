@@ -1,9 +1,12 @@
 package com.misanthropy.fastchunkgen.fixes.worldgen.threading_issues.mixin.compat;
 
+import com.misanthropy.fastchunkgen.base.common.util.CFUtil;
 import org.spongepowered.asm.mixin.*;
 
 import java.util.LinkedHashMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -31,7 +34,13 @@ public abstract class MixinLostCitiesBoundedCache {
         if (cached != null) return cached;
         final CompletableFuture<Object> claim = new CompletableFuture<>();
         final CompletableFuture<Object> running = this.fastchunkgen$inFlight.putIfAbsent(key, claim);
-        if (running != null) return running.join();
+        if (running != null) {
+            try {
+                return CFUtil.join(running);
+            } catch (CompletionException | CancellationException e) {
+                return this.computeIfAbsent(key, factory);
+            }
+        }
         try {
             Object value;
             synchronized (this) {
@@ -44,13 +53,13 @@ public abstract class MixinLostCitiesBoundedCache {
                     this.trim();
                 }
             }
+            this.fastchunkgen$inFlight.remove(key, claim);
             claim.complete(value);
             return value;
         } catch (Throwable t) {
+            this.fastchunkgen$inFlight.remove(key, claim);
             claim.completeExceptionally(t);
             throw t;
-        } finally {
-            this.fastchunkgen$inFlight.remove(key, claim);
         }
     }
 }

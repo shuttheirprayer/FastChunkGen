@@ -10,6 +10,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.function.Function;
 
 public final class OreSectionAccess implements Function<BlockPos, BlockState>, AutoCloseable {
@@ -24,6 +25,7 @@ public final class OreSectionAccess implements Function<BlockPos, BlockState>, A
     private long lastKey;
     private double[] blobs = new double[64];
     private double[] depths = new double[32];
+    private final BitSet visited = new BitSet();
     private boolean open;
 
     private OreSectionAccess() {
@@ -51,6 +53,11 @@ public final class OreSectionAccess implements Function<BlockPos, BlockState>, A
             this.depths = new double[length * 2];
         }
         return this.depths;
+    }
+
+    public BitSet visited() {
+        this.visited.clear();
+        return this.visited;
     }
 
     @Nullable

@@ -1,26 +1,32 @@
 package com.misanthropy.fastchunkgen.fixes.worldgen.threading_issues.mixin.threading;
 
-import com.misanthropy.fastchunkgen.base.common.util.Log;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.levelgen.feature.stateproviders.RandomizedIntStateProvider;
-import org.jetbrains.annotations.Nullable;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(RandomizedIntStateProvider.class)
 public class MixinRandomizedIntBlockStateProvider {
 
-    @Shadow @Nullable private IntegerProperty property;
-
-    @Redirect(method = "getState", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider;property:Lnet/minecraft/world/level/block/state/properties/IntegerProperty;", opcode = Opcodes.PUTFIELD))
-    private void redirectGetProperty(RandomizedIntStateProvider randomizedIntBlockStateProvider, IntegerProperty value) {
-        if (this.property != null) Log.WORLDGEN_FIXES.warn("Detected different property settings in RandomizedIntBlockStateProvider, expected {} but got {}", this.property, value);
-        synchronized (this) {
-            this.property = value;
+    @WrapOperation(method = "getState", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider;property:Lnet/minecraft/world/level/block/state/properties/IntegerProperty;", opcode = Opcodes.GETFIELD))
+    private IntegerProperty fcg$readOnce(RandomizedIntStateProvider provider, Operation<IntegerProperty> original, @Share("fcg$property") LocalRef<IntegerProperty> own) {
+        IntegerProperty property = own.get();
+        if (property == null) {
+            property = original.call(provider);
+            own.set(property);
         }
+        return property;
+    }
+
+    @WrapOperation(method = "getState", at = @At(value = "FIELD", target = "Lnet/minecraft/world/level/levelgen/feature/stateproviders/RandomizedIntStateProvider;property:Lnet/minecraft/world/level/block/state/properties/IntegerProperty;", opcode = Opcodes.PUTFIELD))
+    private void fcg$keepOwn(RandomizedIntStateProvider provider, IntegerProperty value, Operation<Void> original, @Share("fcg$property") LocalRef<IntegerProperty> own) {
+        own.set(value);
+        original.call(provider, value);
     }
 
 }

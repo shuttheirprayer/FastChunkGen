@@ -23,7 +23,6 @@ import java.util.concurrent.CompletableFuture;
 @Mixin(ChunkHolder.class)
 public abstract class MixinChunkHolder {
 
-
     @Shadow public abstract ChunkPos getPos();
 
     @Shadow @Final private LevelHeightAccessor levelHeightAccessor;

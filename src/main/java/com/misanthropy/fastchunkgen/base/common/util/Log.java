@@ -7,6 +7,5 @@ public class Log {
 
     public static final Logger MAIN = LoggerFactory.getLogger("FastChunkGen");
     public static final Logger ASYNC_CATCHER = LoggerFactory.getLogger("FastChunkGen Async Catcher");
-    public static final Logger WORLDGEN_FIXES = LoggerFactory.getLogger("FastChunkGen WorldGen Fixes");
     public static final Logger THREADED_WORLDGEN = LoggerFactory.getLogger("FastChunkGen Threaded WorldGen");
 }

@@ -23,8 +23,6 @@ public abstract class MixinNbtList extends CollectionTag<Tag> {
 
     @Shadow @Final private List<Tag> list;
 
-    @Shadow protected abstract boolean updateType(Tag element);
-
     /**
      * @author ishland
      * @reason copy using fastutil list
@@ -48,15 +46,5 @@ public abstract class MixinNbtList extends CollectionTag<Tag> {
     @Redirect(method = "<init>()V", at = @At(value = "INVOKE", target = "Lcom/google/common/collect/Lists;newArrayList()Ljava/util/ArrayList;", remap = false))
     private static <E> ArrayList<E> redirectNewArrayList() {
         return null; // avoid double list creation
-    }
-
-    @Override
-    public boolean add(Tag element) {
-        if (this.updateType(element)) {
-            this.list.add(element);
-            return true;
-        } else {
-            return false;
-        }
     }
 }

@@ -21,16 +21,17 @@ public class MixinPlugin extends ModuleMixinPlugin {
     @Override
     protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
         return switch (mixinName) {
-            case "MixinLostCitiesBoundedCache" -> !ModUtil.isModLoaded("lc2h") && hasLegacyLostCitiesCache(targetClassName);
+            case "MixinLostCitiesBoundedCache" -> !ModUtil.isModLoaded("lc2h") && hasField(targetClassName, "values", "Ljava/util/LinkedHashMap;");
+            case "MixinTFCavesCarver", "MixinTFMaze" -> hasField(targetClassName, "rand", "Lnet/minecraft/util/RandomSource;");
             case "MixinDataFixerTypeFailure" -> Config.releaseFailedDataFixerRewrites;
             default -> true;
         };
     }
 
-    private static boolean hasLegacyLostCitiesCache(String targetClassName) {
+    private static boolean hasField(String targetClassName, String name, String descriptor) {
         try {
             final ClassNode node = MixinService.getService().getBytecodeProvider().getClassNode(targetClassName);
-            return node.fields.stream().anyMatch(f -> f.name.equals("values") && f.desc.equals("Ljava/util/LinkedHashMap;"));
+            return node.fields.stream().anyMatch(f -> f.name.equals(name) && f.desc.equals(descriptor));
         } catch (Throwable t) {
             return false;
         }

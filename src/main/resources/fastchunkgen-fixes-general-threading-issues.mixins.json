@@ -6,6 +6,7 @@
   "refmap": "fastchunkgen.refmap.json",
   "mixins": [
     "MixinChunkHolder",
+    "MixinChunkRangeFuture",
     "MixinChunkTicketManager",
     "MixinPersistentEntitySectionManager",
     "MixinThreadedAnvilChunkStorage",

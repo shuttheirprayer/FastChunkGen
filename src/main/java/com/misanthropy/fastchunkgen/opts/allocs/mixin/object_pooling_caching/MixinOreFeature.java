@@ -1,6 +1,5 @@
 package com.misanthropy.fastchunkgen.opts.allocs.mixin.object_pooling_caching;
 
-import com.misanthropy.fastchunkgen.opts.allocs.common.ObjectCachingUtils;
 import com.misanthropy.fastchunkgen.opts.allocs.common.OreSectionAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -27,10 +26,10 @@ public class MixinOreFeature {
     @Overwrite
     protected boolean doPlace(WorldGenLevel level, RandomSource random, OreConfiguration config, double minX, double maxX, double minZ, double maxZ, double minY, double maxY, int x, int y, int z, int width, int height) {
         int placed = 0;
-        BitSet visited = ObjectCachingUtils.getCachedOrNewBitSet(width * height * width);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int size = config.size;
         try (OreSectionAccess sections = OreSectionAccess.open(level)) {
+            BitSet visited = sections.visited();
             double[] blobs = sections.blobs(size * 4);
 
             for (int i = 0; i < size; ++i) {

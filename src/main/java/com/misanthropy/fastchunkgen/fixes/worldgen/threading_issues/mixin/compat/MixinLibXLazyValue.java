@@ -18,11 +18,9 @@ public abstract class MixinLibXLazyValue {
         if (!this.fastchunkgen$resolved) {
             synchronized (this) {
                 if (!this.fastchunkgen$resolved) {
-                    try {
-                        return original.call();
-                    } finally {
-                        this.fastchunkgen$resolved = true;
-                    }
+                    final Object value = original.call();
+                    this.fastchunkgen$resolved = true;
+                    return value;
                 }
             }
         }

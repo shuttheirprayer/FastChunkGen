@@ -7,6 +7,10 @@ public class MixinPlugin extends ModuleMixinPlugin {
 
     @Override
     protected boolean isMixinEnabled(String group, String mixinName, String targetClassName) {
-        return !mixinName.equals("MixinChunkTicketManager") || !ModCompat.isCanaryPresent();
+        return switch (mixinName) {
+            case "MixinChunkTicketManager" -> !ModCompat.isCanaryPresent();
+            case "MixinChunkRangeFuture" -> !com.misanthropy.fastchunkgen.threading.worldgen.ModuleEntryPoint.enabled;
+            default -> true;
+        };
     }
 }

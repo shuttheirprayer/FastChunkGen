@@ -19,9 +19,7 @@ public class MixinOreVeinifier {
     @Redirect(method = {"lambda$create$0", "m_209660_"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/PositionalRandomFactory;at(III)Lnet/minecraft/util/RandomSource;"))
     private static RandomSource fcg$reuseVeinRandom(PositionalRandomFactory factory, int x, int y, int z) {
         if (factory instanceof XoroshiroRandomSource.XoroshiroPositionalRandomFactory) {
-            XoroshiroRandomSource random = fcg$veinRandom.get();
-            RandomUtils.derive(factory, random, x, y, z);
-            return random;
+            return RandomUtils.at(factory, fcg$veinRandom.get(), x, y, z);
         }
         return factory.at(x, y, z);
     }

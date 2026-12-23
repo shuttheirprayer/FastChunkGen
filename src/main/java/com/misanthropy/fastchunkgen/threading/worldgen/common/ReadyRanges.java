@@ -14,7 +14,7 @@ public final class ReadyRanges {
 
     public static <T> CompletableFuture<List<T>> sequence(List<CompletableFuture<T>> futures) {
         if (!futures.isEmpty() && !futures.get(0).isDone()
-                && !futures.get(futures.size() - 1).isDone()) return Util.sequence(futures);
+                && !futures.get(futures.size() - 1).isDone()) return waitForAll(futures);
         List<CompletableFuture<T>> pending = null;
         for (int i = 0, size = futures.size(); i < size; i++) {
             CompletableFuture<T> future = futures.get(i);
@@ -24,8 +24,12 @@ public final class ReadyRanges {
             }
         }
         if (pending == null) return collect(futures);
-        if (pending.size() == futures.size()) return Util.sequence(futures);
+        if (pending.size() == futures.size()) return waitForAll(futures);
         return Combinators.allOf(pending).thenCompose(ignored -> collect(futures)).toCompletableFuture();
+    }
+
+    private static <T> CompletableFuture<List<T>> waitForAll(List<CompletableFuture<T>> futures) {
+        return Util.sequence(futures).thenCompose(CFUtil::unwrapNestedFutures);
     }
 
     private static <T> CompletableFuture<List<T>> collect(List<CompletableFuture<T>> futures) {
