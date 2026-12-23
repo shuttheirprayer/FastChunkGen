@@ -1,6 +1,5 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
-import com.misanthropy.fastchunkgen.base.common.util.Log;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Rotation;
@@ -12,21 +11,13 @@ import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import java.util.Arrays;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class JigsawRewind {
 
-    private static final long CHECK_FIRST = 300L;
-    private static final long CHECK_EVERY = 1024L;
     private static final int[] UNUSABLE = new int[0];
-    private static final AtomicLong CHECKS = new AtomicLong();
-    private static volatile boolean off;
 
     private JigsawRewind() {
-    }
-
-    public static boolean active() {
-        return !off;
     }
 
     public static boolean supported(Object element) {
@@ -53,14 +44,8 @@ public final class JigsawRewind {
         }
     }
 
-    public static boolean shouldCompare(boolean first) {
-        if (first) return true;
-        final long n = CHECKS.incrementAndGet();
-        return n <= CHECK_FIRST || (n & (CHECK_EVERY - 1L)) == 0L;
-    }
-
     public static boolean sameConsumption(StructurePoolElement element, StructureTemplateManager manager, int[] bounds) {
-        final long seed = CHECKS.incrementAndGet() * -7046029254386353131L ^ System.identityHashCode(element);
+        final long seed = ThreadLocalRandom.current().nextLong();
         final RandomSource real = new LegacyRandomSource(seed);
         final RandomSource replayed = new LegacyRandomSource(seed);
         for (Rotation rotation : Rotation.getShuffled(real)) {
@@ -68,13 +53,6 @@ public final class JigsawRewind {
         }
         replay(replayed, bounds);
         return real.nextLong() == replayed.nextLong() && real.nextInt(1000003) == replayed.nextInt(1000003);
-    }
-
-    public static void switchOff(String reason) {
-        if (!off) {
-            off = true;
-            Log.MAIN.error("Jigsaw repeat rewind switched off for this run: {}", reason);
-        }
     }
 
     private static final class BoundLog implements RandomSource {

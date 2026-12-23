@@ -1,8 +1,6 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
-import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
-import com.misanthropy.fastchunkgen.base.common.util.Log;
-import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface_fold.ISurfaceContext;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface.ISurfaceContext;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
@@ -13,24 +11,24 @@ import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.placement.CaveSurface;
 
+import javax.annotation.Nullable;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReferenceArray;
-import java.util.function.Predicate;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 public final class SurfaceFold {
 
     private static final int MAX_DEPTH = 48;
     private static final int CANARY_CALLS = 64;
-    private static final int CHECK_EVERY = 4096;
     private static final int FLOOR = 1;
     private static final int CEILING = 2;
     private static final int PRELIMINARY = 4;
     private static final int MASKS = 8;
-    private static final int BIOME_SLOTS = 8;
     private static final Dead NONE = new Dead(Long.MIN_VALUE, Long.MAX_VALUE);
     private static final Dead ALL = new Dead(Long.MAX_VALUE, Long.MIN_VALUE);
-    private static final boolean BIOME_GATES = !ModCompat.isModernFixFeatureEnabled("mixin.perf.optimize_surface_rules");
-    private static volatile boolean off;
 
     private record Dead(long below, long from) {
 
@@ -57,52 +55,63 @@ public final class SurfaceFold {
     }
 
     public static Plan planFor(List<SurfaceRules.RuleSource> sources, SurfaceRules.Context context, Plan known) {
-        if (off || sources.size() < 2) return null;
+        if (ShortcutVerify.SURFACE_FOLD.broken() || sources.size() < 2) return null;
         try {
             final WorldGenerationContext generation = ((ISurfaceContext) (Object) context).fcg$getGenerationContext();
             if (generation == null) return null;
             final int minY = generation.getMinGenY();
             final int height = generation.getGenDepth();
-            if (known != null && known.minY == minY && known.height == height) return known;
+            if (known != null && known.minY == minY && known.zones.length == height) return known;
             final int size = sources.size();
-            final long[] below = new long[size];
-            final long[] from = new long[size];
+            final Dead[] dead = new Dead[size];
             final int[] deadMasks = new int[size];
-            boolean skippable = false;
             final Depths depths = new Depths();
             for (SurfaceRules.RuleSource source : sources) collect(source, depths, 0);
             for (int i = 0; i < size; i++) {
-                final Dead dead = dead(sources.get(i), generation, 0);
-                below[i] = dead.below;
-                from[i] = dead.from;
-                skippable |= !dead.trivial();
-                if (!depths.tooDeep) {
-                    for (int mask = 1; mask < MASKS; mask++) {
-                        if (deadUnder(sources.get(i), mask, 0)) deadMasks[i] |= 1 << mask;
-                    }
+                dead[i] = dead(sources.get(i), generation, 0);
+                if (depths.tooDeep) continue;
+                for (int mask = 1; mask < MASKS; mask++) {
+                    if (deadUnder(sources.get(i), mask, 0)) deadMasks[i] |= 1 << mask;
                 }
-                skippable |= deadMasks[i] != 0;
             }
-            return new Plan(minY, height, skippable, below, from, deadMasks, depths.floor.toIntArray(), depths.ceiling.toIntArray(), biomeTests(sources));
+            return new Plan(sources, minY, height, dead, deadMasks, strongest(depths.floor), strongest(depths.ceiling));
         } catch (RuntimeException | LinkageError e) {
             return null;
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static Predicate<ResourceKey<Biome>>[] biomeTests(List<SurfaceRules.RuleSource> sources) {
-        if (!BIOME_GATES) return null;
-        final Predicate<ResourceKey<Biome>>[] tests = new Predicate[sources.size()];
-        int gated = 0;
-        for (int i = 0; i < tests.length; i++) {
-            final SurfaceRules.RuleSource source = sources.get(i);
-            if (source.getClass() != SurfaceRules.TestRuleSource.class) continue;
-            final SurfaceRules.ConditionSource condition = ((SurfaceRules.TestRuleSource) source).ifTrue();
-            if (condition.getClass() != SurfaceRules.BiomeConditionSource.class) continue;
-            tests[i] = ((SurfaceRules.BiomeConditionSource) condition).biomeNameTest;
-            gated++;
+    private static int[] strongest(IntArrayList checks) {
+        final IntArrayList kept = new IntArrayList();
+        for (int i = 0; i < checks.size(); i += 3) {
+            int same = 0;
+            while (same < kept.size() && (kept.getInt(same + 1) != checks.getInt(i + 1) || kept.getInt(same + 2) != checks.getInt(i + 2))) same += 3;
+            if (same == kept.size()) kept.addAll(checks.subList(i, i + 3));
+            else kept.set(same, Math.max(kept.getInt(same), checks.getInt(i)));
         }
-        return gated >= 2 ? tests : null;
+        return kept.toIntArray();
+    }
+
+    private static boolean deadIn(SurfaceRules.RuleSource source, @Nullable Holder<Biome> biome, int depth) {
+        if (depth > MAX_DEPTH) return false;
+        final Class<?> type = source.getClass();
+        if (type == SurfaceRules.TestRuleSource.class) {
+            final SurfaceRules.TestRuleSource test = (SurfaceRules.TestRuleSource) source;
+            return falseIn(test.ifTrue(), biome) || deadIn(test.thenRun(), biome, depth + 1);
+        }
+        if (type == SurfaceRules.SequenceRuleSource.class) {
+            for (SurfaceRules.RuleSource element : ((SurfaceRules.SequenceRuleSource) source).sequence()) {
+                if (!deadIn(element, biome, depth + 1)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean falseIn(SurfaceRules.ConditionSource condition, @Nullable Holder<Biome> biome) {
+        final boolean inverted = condition.getClass() == SurfaceRules.NotConditionSource.class;
+        final SurfaceRules.ConditionSource inner = inverted ? ((SurfaceRules.NotConditionSource) condition).target() : condition;
+        if (inner.getClass() != SurfaceRules.BiomeConditionSource.class) return false;
+        return biome == null || biome.is(((SurfaceRules.BiomeConditionSource) inner).biomeNameTest) == inverted;
     }
 
     private static void collect(SurfaceRules.RuleSource source, Depths depths, int depth) {
@@ -201,105 +210,102 @@ public final class SurfaceFold {
         return NONE;
     }
 
-    private static void switchOff(int blockY, BlockState folded, BlockState full) {
-        if (!off) {
-            off = true;
-            Log.MAIN.error("Surface rule fold switched off for this run: at y={} the folded rules gave {} and the full rules gave {}", blockY, folded, full);
-        }
-    }
-
     public static final class Plan {
 
+        private final List<SurfaceRules.RuleSource> sources;
         private final int minY;
-        private final int height;
-        private final boolean skippable;
-        private final long[] below;
-        private final long[] from;
+        private final Dead[] dead;
         private final int[] deadMasks;
         private final int[] floor;
         private final int[] ceiling;
+        private final boolean skippable;
         private final boolean depthMatters;
         private final boolean preliminaryMatters;
-        private final int[] all;
-        private final AtomicReferenceArray<int[]> byY;
-        private final Predicate<ResourceKey<Biome>>[] biomeTests;
+        private final boolean[] needsBiome;
+        private final long[] borders;
+        private final int[] zones;
+        private final int[][] anyBiome;
+        private final int[][] byBiome;
+        private final Map<ResourceKey<Biome>, int[][]> known = new ConcurrentHashMap<>();
+        private int canaries = CANARY_CALLS;
 
-        private Plan(int minY, int height, boolean skippable, long[] below, long[] from, int[] deadMasks, int[] floor, int[] ceiling,
-                     Predicate<ResourceKey<Biome>>[] biomeTests) {
+        private Plan(List<SurfaceRules.RuleSource> sources, int minY, int height, Dead[] dead, int[] deadMasks, int[] floor, int[] ceiling) {
+            this.sources = sources;
             this.minY = minY;
-            this.height = Math.max(height, 0);
-            this.skippable = skippable || biomeTests != null;
-            this.biomeTests = biomeTests;
-            this.below = below;
-            this.from = from;
+            this.dead = dead;
             this.deadMasks = deadMasks;
             this.floor = floor;
             this.ceiling = ceiling;
-            int any = 0;
-            for (int deadMask : deadMasks) any |= deadMask;
-            this.depthMatters = (any & 0xEE) != 0;
-            this.preliminaryMatters = (any & 0xF0) != 0;
-            this.all = new int[below.length];
-            for (int i = 0; i < this.all.length; i++) this.all[i] = i;
-            this.byY = skippable ? new AtomicReferenceArray<>(this.height * MASKS) : null;
+            this.needsBiome = new boolean[dead.length];
+            boolean skippable = false;
+            int masks = 0;
+            for (int i = 0; i < dead.length; i++) {
+                this.needsBiome[i] = deadIn(sources.get(i), null, 0);
+                masks |= deadMasks[i];
+                skippable |= this.needsBiome[i] || deadMasks[i] != 0 || !dead[i].trivial();
+            }
+            this.skippable = skippable;
+            this.depthMatters = (masks & 0xEE) != 0;
+            this.preliminaryMatters = (masks & 0xF0) != 0;
+            this.borders = LongStream.concat(Stream.of(dead).mapToLong(Dead::below), Stream.of(dead).mapToLong(Dead::from))
+                    .filter(border -> border != Long.MIN_VALUE && border != Long.MAX_VALUE).sorted().distinct().toArray();
+            this.zones = new int[Math.max(height, 0)];
+            for (int i = 0; i < this.zones.length; i++) this.zones[i] = this.zoneOf(minY + i);
+            this.anyBiome = new int[(this.borders.length + 1) * MASKS][];
+            this.byBiome = new int[this.anyBiome.length][];
+            for (int slot = 0; slot < this.anyBiome.length; slot++) this.fill(slot);
         }
 
-        private boolean[] out(Holder<Biome> biome) {
-            final boolean[] out = new boolean[this.biomeTests.length];
-            for (int i = 0; i < out.length; i++) {
-                out[i] = this.biomeTests[i] != null && !biome.is(this.biomeTests[i]);
+        private void fill(int slot) {
+            final int zone = slot / MASKS;
+            final long y = zone > 0 ? this.borders[zone - 1] : this.borders.length > 0 ? this.borders[0] - 1L : this.minY;
+            final IntArrayList anyBiome = new IntArrayList();
+            final IntArrayList byBiome = new IntArrayList();
+            for (int i = 0; i < this.dead.length; i++) {
+                if (y < this.dead[i].below || y >= this.dead[i].from || (this.deadMasks[i] & 1 << slot % MASKS) != 0) continue;
+                (this.needsBiome[i] || !byBiome.isEmpty() ? byBiome : anyBiome).add(i);
             }
-            return out;
+            this.anyBiome[slot] = anyBiome.toIntArray();
+            this.byBiome[slot] = byBiome.toIntArray();
+        }
+
+        private int zoneOf(int blockY) {
+            int zone = 0;
+            while (zone < this.borders.length && this.borders[zone] <= blockY) zone++;
+            return zone * MASKS;
+        }
+
+        private int zone(int blockY) {
+            final int index = blockY - this.minY;
+            return index >= 0 && index < this.zones.length ? this.zones[index] : this.zoneOf(blockY);
+        }
+
+        private int[][] rulesIn(Holder<Biome> biome) {
+            final ResourceKey<Biome> key = biome.unwrapKey().orElse(null);
+            int[][] rules = key == null ? null : this.known.get(key);
+            if (rules == null) {
+                final boolean[] dead = new boolean[this.needsBiome.length];
+                for (int i = 0; i < dead.length; i++) dead[i] = this.needsBiome[i] && deadIn(this.sources.get(i), biome, 0);
+                rules = new int[this.byBiome.length][];
+                for (int slot = 0; slot < rules.length; slot++) rules[slot] = IntStream.of(this.byBiome[slot]).filter(i -> !dead[i]).toArray();
+                if (key != null) this.known.put(key, rules);
+                this.canaries = CANARY_CALLS;
+            }
+            return rules;
         }
 
         public SurfaceRules.SurfaceRule build(List<SurfaceRules.RuleSource> sources, SurfaceRules.Context context) {
-            if (!this.skippable || off) return null;
+            if (!this.skippable || ShortcutVerify.SURFACE_FOLD.broken()) return null;
             final SurfaceRules.SurfaceRule[] rules = new SurfaceRules.SurfaceRule[sources.size()];
             for (int i = 0; i < rules.length; i++) rules[i] = sources.get(i).apply(context);
             return new Folded(rules, this, context);
         }
 
-        private int[] keep(int blockY, int mask) {
-            final int index = blockY - this.minY;
-            if (index < 0 || index >= this.height) return this.compute(blockY, mask);
-            final int slot = index * MASKS + mask;
-            int[] keep = this.byY.get(slot);
-            if (keep == null) {
-                keep = this.compute(blockY, mask);
-                this.byY.set(slot, keep);
-            }
-            return keep;
-        }
-
-        private boolean alive(int i, int blockY, int mask) {
-            return blockY >= this.below[i] && blockY < this.from[i] && (this.deadMasks[i] & 1 << mask) == 0;
-        }
-
-        private int[] compute(int blockY, int mask) {
-            int kept = 0;
-            for (int i = 0; i < this.all.length; i++) {
-                if (this.alive(i, blockY, mask)) kept++;
-            }
-            if (kept == this.all.length) return this.all;
-            final int[] keep = new int[kept];
-            kept = 0;
-            for (int i = 0; i < this.all.length; i++) {
-                if (this.alive(i, blockY, mask)) keep[kept++] = i;
-            }
-            return keep;
-        }
-
         private static int limit(int[] checks, int surfaceDepth, ISurfaceContext context) {
-            if (checks.length == 0) return Integer.MIN_VALUE;
             int limit = Integer.MIN_VALUE;
-            double secondary = Double.NaN;
             for (int i = 0; i < checks.length; i += 3) {
                 final int range = checks[i + 2];
-                int extra = 0;
-                if (range != 0) {
-                    if (Double.isNaN(secondary)) secondary = context.fcg$surfaceSecondary();
-                    extra = (int) Mth.map(secondary, -1.0D, 1.0D, 0.0D, range);
-                }
+                final int extra = range == 0 ? 0 : (int) Mth.map(context.fcg$getSurfaceSecondary(), -1.0D, 1.0D, 0.0D, range);
                 limit = Math.max(limit, 1 + checks[i] + (checks[i + 1] != 0 ? surfaceDepth : 0) + extra);
             }
             return limit;
@@ -311,16 +317,13 @@ public final class SurfaceFold {
         private final SurfaceRules.SurfaceRule[] rules;
         private final Plan plan;
         private final ISurfaceContext context;
-        private int calls;
+        private int calls = ShortcutVerify.start();
         private int columnX = Integer.MIN_VALUE;
         private int columnZ = Integer.MIN_VALUE;
         private int floorLimit;
         private int ceilingLimit;
         private Holder<Biome> lastBiome;
-        private boolean[] lastOut;
-        private Holder<?>[] seenBiomes;
-        private boolean[][] seenOut;
-        private int seenNext;
+        private int[][] lastRules;
 
         private Folded(SurfaceRules.SurfaceRule[] rules, Plan plan, SurfaceRules.Context context) {
             this.rules = rules;
@@ -341,74 +344,39 @@ public final class SurfaceFold {
                 if (this.context.fcg$getStoneDepthAbove() > this.floorLimit) mask |= FLOOR;
                 if (this.context.fcg$getStoneDepthBelow() > this.ceilingLimit) mask |= CEILING;
             }
-            if (this.plan.preliminaryMatters && blockY < this.context.fcg$minSurfaceLevel()) mask |= PRELIMINARY;
+            if (this.plan.preliminaryMatters && blockY < this.context.fcg$getMinSurfaceLevel()) mask |= PRELIMINARY;
             return mask;
         }
 
         @Override
         public BlockState tryApply(int x, int y, int z) {
-            if (off) return this.full(x, y, z);
+            if (ShortcutVerify.SURFACE_FOLD.broken()) return this.full(x, y, z);
             final int blockY = this.context.fcg$getBlockY();
-            final int[] keep = this.plan.byY == null ? this.plan.all : this.plan.keep(blockY, this.mask(x, z, blockY));
-            final SurfaceRules.SurfaceRule[] rules = this.rules;
-            final Predicate<ResourceKey<Biome>>[] tests = this.plan.biomeTests;
-            BlockState result = null;
-            if (tests != null) {
-                boolean[] out = null;
-                for (int index : keep) {
-                    if (tests[index] != null) {
-                        if (out == null) out = this.biomeOut();
-                        if (out[index]) continue;
-                    }
-                    result = rules[index].tryApply(x, y, z);
-                    if (result != null) break;
-                }
-            } else if (keep.length == rules.length) {
-                for (SurfaceRules.SurfaceRule rule : rules) {
-                    result = rule.tryApply(x, y, z);
-                    if (result != null) break;
-                }
-            } else {
-                for (int index : keep) {
-                    result = rules[index].tryApply(x, y, z);
-                    if (result != null) break;
-                }
-            }
-            final int n = ++this.calls;
-            if (ShortcutVerify.ENABLED || n <= CANARY_CALLS || (n & (CHECK_EVERY - 1)) == 0) {
-                final BlockState expected = this.full(x, y, z);
-                if (ShortcutVerify.ENABLED) ShortcutVerify.SURFACE_FOLD.record(expected == result, blockY + ": " + result + " vs " + expected);
-                if (expected != result) {
-                    switchOff(blockY, result, expected);
-                    return expected;
-                }
-            }
-            return result;
+            final int slot = this.plan.zone(blockY) + this.mask(x, z, blockY);
+            BlockState result = this.first(this.plan.anyBiome[slot], x, y, z);
+            if (result == null && this.plan.byBiome[slot].length > 0) result = this.first(this.rulesHere()[slot], x, y, z);
+            if (this.plan.canaries <= 0 && !ShortcutVerify.due(++this.calls)) return result;
+            this.plan.canaries--;
+            final BlockState expected = this.full(x, y, z);
+            ShortcutVerify.SURFACE_FOLD.check(result, expected, blockY);
+            return expected;
         }
 
-        private boolean[] biomeOut() {
+        private BlockState first(int[] indices, int x, int y, int z) {
+            for (int index : indices) {
+                final BlockState result = this.rules[index].tryApply(x, y, z);
+                if (result != null) return result;
+            }
+            return null;
+        }
+
+        private int[][] rulesHere() {
             final Holder<Biome> biome = this.context.fcg$getBiome().get();
-            if (biome == this.lastBiome) return this.lastOut;
-            if (this.seenBiomes == null) {
-                this.seenBiomes = new Holder<?>[BIOME_SLOTS];
-                this.seenOut = new boolean[BIOME_SLOTS][];
+            if (biome != this.lastBiome) {
+                this.lastRules = this.plan.rulesIn(biome);
+                this.lastBiome = biome;
             }
-            boolean[] out = null;
-            for (int i = 0; i < BIOME_SLOTS; i++) {
-                if (this.seenBiomes[i] == biome) {
-                    out = this.seenOut[i];
-                    break;
-                }
-            }
-            if (out == null) {
-                out = this.plan.out(biome);
-                this.seenBiomes[this.seenNext] = biome;
-                this.seenOut[this.seenNext] = out;
-                this.seenNext = (this.seenNext + 1) % BIOME_SLOTS;
-            }
-            this.lastBiome = biome;
-            this.lastOut = out;
-            return out;
+            return this.lastRules;
         }
 
         private BlockState full(int x, int y, int z) {

@@ -21,7 +21,6 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class DirectBlockStates {
 
@@ -31,22 +30,7 @@ public final class DirectBlockStates {
 
     private static final ThreadLocal<Deferred> DEFERRED = new ThreadLocal<>();
 
-    private static final AtomicLong ENCODED = new AtomicLong();
-    private static volatile boolean off;
-
     private DirectBlockStates() {
-    }
-
-    public static boolean shouldCompare() {
-        final long n = ENCODED.incrementAndGet();
-        return n <= 200L || (n & 1023L) == 0L;
-    }
-
-    public static void switchOff() {
-        if (!off) {
-            off = true;
-            Log.MAIN.error("Direct block state encoding switched off for this run: a section's encoded block palette differed from the vanilla codec's");
-        }
     }
 
     private static CompoundTag stateTag(BlockState state) {
@@ -81,7 +65,7 @@ public final class DirectBlockStates {
     }
 
     public static CompoundTag encode(PalettedContainer<BlockState> container) {
-        if (off || container.getClass() != PalettedContainer.class) return null;
+        if (ShortcutVerify.BLOCK_STATES.broken() || container.getClass() != PalettedContainer.class) return null;
         final int size = PalettedContainer.Strategy.SECTION_STATES.size();
         final int[] ids = IDS.get();
         final List<BlockState> values = new ArrayList<>();
@@ -189,14 +173,9 @@ public final class DirectBlockStates {
     public static Tag encodeChecked(PalettedContainer<BlockState> container, Codec<PalettedContainer<BlockState>> codec) {
         final CompoundTag tag = encode(container);
         if (tag == null) return null;
-        if (ShortcutVerify.ENABLED || shouldCompare()) {
+        if (ShortcutVerify.BLOCK_STATES.firstOrDue()) {
             final Tag vanilla = vanilla(container, codec);
-            final boolean same = vanilla instanceof CompoundTag && sameBlocks(tag, (CompoundTag) vanilla);
-            if (ShortcutVerify.ENABLED) ShortcutVerify.BLOCK_STATES.record(same, vanilla);
-            if (!same) {
-                switchOff();
-                return vanilla;
-            }
+            if (!ShortcutVerify.BLOCK_STATES.check(vanilla instanceof CompoundTag && sameBlocks(tag, (CompoundTag) vanilla), vanilla)) return vanilla;
         }
         return tag;
     }
@@ -220,7 +199,7 @@ public final class DirectBlockStates {
 
     public static CompoundTag encodeLater(PalettedContainer<BlockState> container, Codec<PalettedContainer<BlockState>> codec) {
         final Deferred deferred = DEFERRED.get();
-        if (deferred == null || off || container.getClass() != PalettedContainer.class) return null;
+        if (deferred == null || ShortcutVerify.BLOCK_STATES.broken() || container.getClass() != PalettedContainer.class) return null;
         final Integer sectionY = deferred.sectionYs.get(container);
         if (sectionY == null) return null;
         final PalettedContainer<BlockState> copy;

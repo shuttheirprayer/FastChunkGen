@@ -16,8 +16,6 @@ public final class SharedNoise {
     public static final int NO_LEVEL = Integer.MIN_VALUE;
     private static final int MAX_COLUMNS = 1 << 12, MAX_LEVELS = 1 << 18;
 
-    private static final Map<RandomState, SharedNoise> BY_STATE = Collections.synchronizedMap(new WeakHashMap<>());
-
     private static final String DENSITY_FUNCTIONS = "net.minecraft.world.level.levelgen.DensityFunctions$";
     private static final String NOISE_CHUNK = "net.minecraft.world.level.levelgen.NoiseChunk$";
     private static final String LITHOFORM = "com.misanthropy.lithoform.bowl.";
@@ -45,7 +43,7 @@ public final class SharedNoise {
         }
     }
 
-    private SharedNoise(int minY, int height, int cellWidth, int cellHeight) {
+    SharedNoise(int minY, int height, int cellWidth, int cellHeight) {
         this.minY = minY;
         this.height = height;
         this.cellWidth = cellWidth;
@@ -53,9 +51,8 @@ public final class SharedNoise {
         this.levels.defaultReturnValue(NO_LEVEL);
     }
 
-    public static SharedNoise of(RandomState state, int minY, int height, int cellWidth, int cellHeight) {
-        final SharedNoise shared = BY_STATE.computeIfAbsent(state, unused -> new SharedNoise(minY, height, cellWidth, cellHeight));
-        return shared.minY == minY && shared.height == height && shared.cellWidth == cellWidth && shared.cellHeight == cellHeight ? shared : null;
+    boolean fits(int minY, int height, int cellWidth, int cellHeight) {
+        return this.minY == minY && this.height == height && this.cellWidth == cellWidth && this.cellHeight == cellHeight;
     }
 
     public boolean columnsShareable(List<NoiseChunk.NoiseInterpolator> interpolators, NoiseRouter router, List<?> cellCaches) {
@@ -74,6 +71,15 @@ public final class SharedNoise {
 
     public static boolean isYFree(DensityFunction function) {
         return kind(function, POINT, null, new IdentityHashMap<>(), 0) >= FREE;
+    }
+
+    static boolean cachesOnce(List<?> cellCaches) {
+        final Set<Object> cacheOnces = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Map<Object, Integer> memo = new IdentityHashMap<>();
+        for (Object cache : cellCaches) {
+            if (kind(cache, OUTSIDE, cacheOnces, memo, 0) == IMPURE) return true;
+        }
+        return !cacheOnces.isEmpty();
     }
 
     public long takeColumn(long key, List<NoiseChunk.NoiseInterpolator> interpolators, boolean slice0, int i, boolean probe) {

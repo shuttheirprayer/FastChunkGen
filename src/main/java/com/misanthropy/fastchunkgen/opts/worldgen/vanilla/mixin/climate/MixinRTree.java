@@ -14,7 +14,6 @@ import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-import java.util.concurrent.ThreadLocalRandom;
 
 @Mixin(targets = "net.minecraft.world.level.biome.Climate$RTree")
 public abstract class MixinRTree {
@@ -36,7 +35,7 @@ public abstract class MixinRTree {
         if (flat == FCG$UNSUPPORTED) return;
         final FlatClimateTree tree = (FlatClimateTree) flat;
         final int found = tree.findIndex(target, tree.leafIndex(this.lastResult.get()));
-        if (!ShortcutVerify.ENABLED && FlatClimateTree.trustedMetric(metric) && ThreadLocalRandom.current().nextInt(4096) != 0) {
+        if (FlatClimateTree.trustedMetric(metric) && !ShortcutVerify.due()) {
             this.lastResult.set(tree.node(found));
             cir.setReturnValue(tree.value(found));
             return;
@@ -50,7 +49,7 @@ public abstract class MixinRTree {
         final Object want = expected.get();
         if (want == null) return;
         final boolean same = this.lastResult.get() == want;
-        if (ShortcutVerify.ENABLED) ShortcutVerify.CLIMATE.record(same, target);
+        if (ShortcutVerify.ENABLED) ShortcutVerify.CLIMATE.check(same, target);
         FlatClimateTree.checkedMetric(metric, same);
     }
 

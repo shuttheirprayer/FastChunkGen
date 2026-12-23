@@ -8,7 +8,7 @@ public final class PointNoise implements DensityFunction.SimpleFunction {
     private final DensityFunction inner;
     private int x = Integer.MIN_VALUE, y, z;
     private double value;
-    private int hits;
+    private int hits = ShortcutVerify.start();
 
     PointNoise(DensityFunction inner) {
         this.inner = inner;
@@ -22,15 +22,9 @@ public final class PointNoise implements DensityFunction.SimpleFunction {
     public double compute(FunctionContext context) {
         final int x = context.blockX(), y = context.blockY(), z = context.blockZ();
         if (x == this.x && y == this.y && z == this.z) {
-            if (ShortcutVerify.ENABLED) {
-                ShortcutVerify.COLUMN_NOISE.record(this.value == this.inner.compute(context), "point " + x + "," + y + "," + z);
-            } else if (ShortcutVerify.due(++this.hits)) {
+            if (ShortcutVerify.due(++this.hits)) {
                 final double actual = this.inner.compute(context);
-                if (Double.doubleToRawLongBits(actual) != Double.doubleToRawLongBits(this.value)) {
-                    ShortcutVerify.COLUMN_NOISE.broke("point " + x + "," + y + "," + z);
-                    this.value = actual;
-                    return actual;
-                }
+                if (!ShortcutVerify.COLUMN_NOISE.check(this.value, actual, x, y, z)) this.value = actual;
             }
             return this.value;
         }

@@ -18,8 +18,6 @@ import java.util.Optional;
 
 @Mixin(RandomSpreadStructurePlacement.class)
 public abstract class MixinRandomSpread extends StructurePlacement {
-    @Shadow @Final private int spacing;
-    @Shadow @Final private int separation;
     @Shadow @Final private RandomSpreadType spreadType;
     @Unique private final SpreadRegions fcg$regions = new SpreadRegions();
 
@@ -27,15 +25,20 @@ public abstract class MixinRandomSpread extends StructurePlacement {
         super(offset, method, frequency, salt, zone);
     }
 
+    @Shadow public abstract int spacing();
+
+    @Shadow public abstract int separation();
+
     @WrapMethod(method = "getPotentialStructureChunk")
     private ChunkPos fcg$candidate(long seed, int x, int z, Operation<ChunkPos> original) {
-        if (((Object) this).getClass() != RandomSpreadStructurePlacement.class || spacing <= 1) {
+        final int spacing = this.spacing();
+        if (((Object) this).getClass() != RandomSpreadStructurePlacement.class || spacing <= 1 || ShortcutVerify.SPREAD.broken()) {
             return original.call(seed, x, z);
         }
-        ChunkPos result = fcg$regions.candidate(seed, x, z, spacing, separation, salt(), spreadType);
-        if (ShortcutVerify.ENABLED) {
+        ChunkPos result = fcg$regions.candidate(seed, x, z, spacing, this.separation(), salt(), spreadType);
+        if (ShortcutVerify.due()) {
             ChunkPos expected = original.call(seed, x, z);
-            ShortcutVerify.SPREAD.record(expected.equals(result), result);
+            ShortcutVerify.SPREAD.check(expected.equals(result), result);
             return expected;
         }
         return result;

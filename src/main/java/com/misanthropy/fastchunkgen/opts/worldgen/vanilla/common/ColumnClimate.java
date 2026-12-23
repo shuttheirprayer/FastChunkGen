@@ -1,22 +1,21 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
+import com.google.common.collect.MapMaker;
 import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 public final class ColumnClimate implements DensityFunction {
 
-    private static final Map<DensityFunction, Boolean> Y_FREE = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final ConcurrentMap<DensityFunction, Boolean> Y_FREE = new MapMaker().concurrencyLevel(1).weakKeys().makeMap();
 
     private final DensityFunction wrapped;
     private final Thread owner = Thread.currentThread();
     private final long[] keys = new long[16];
     private final double[] values = new double[16];
-    private int hits;
+    private int hits = ShortcutVerify.start();
 
     private ColumnClimate(DensityFunction wrapped) {
         this.wrapped = wrapped;
@@ -40,16 +39,9 @@ public final class ColumnClimate implements DensityFunction {
         final long key = (long) x << 32 | (z & 0xFFFFFFFFL);
         final int slot = (x >> 2 & 3) << 2 | (z >> 2 & 3);
         if (this.keys[slot] == key) {
-            if (!ShortcutVerify.ENABLED && ShortcutVerify.due(++this.hits)) {
+            if (ShortcutVerify.due(++this.hits)) {
                 final double actual = this.wrapped.compute(context);
-                if (Double.doubleToRawLongBits(this.values[slot]) != Double.doubleToRawLongBits(actual)) {
-                    ShortcutVerify.COLUMN.broke(x + "," + context.blockY() + "," + z);
-                    this.values[slot] = actual;
-                    return actual;
-                }
-            }
-            if (ShortcutVerify.ENABLED) {
-                ShortcutVerify.COLUMN.record(Double.doubleToRawLongBits(this.values[slot]) == Double.doubleToRawLongBits(this.wrapped.compute(context)), x + "," + context.blockY() + "," + z);
+                if (!ShortcutVerify.COLUMN.check(this.values[slot], actual, x, context.blockY(), z)) this.values[slot] = actual;
             }
             return this.values[slot];
         }

@@ -84,102 +84,101 @@ public final class FlatClimateTree {
     }
 
     private void buildBuckets() {
-        final int n = this.childCount.length;
-        if (n < 2) return;
-        final int[] rank = new int[n];
-        final int[] stack = new int[n];
-        int top = 0;
-        int next = 0;
-        stack[top++] = 0;
-        while (top > 0) {
-            final int node = stack[--top];
-            rank[node] = next++;
-            for (int child = this.firstChild[node] + this.childCount[node] - 1; this.childCount[node] > 0 && child >= this.firstChild[node]; child--) stack[top++] = child;
-        }
         final List<long[]> intervals = new ArrayList<>();
-        final int[] bucketOf = new int[n];
-        for (int node = 0; node < n; node++) {
-            if (this.childCount[node] != 0) continue;
-            final long low = this.min[node * PARAMETERS + DEPTH];
-            final long high = this.max[node * PARAMETERS + DEPTH];
-            int bucket = -1;
-            for (int b = 0; b < intervals.size(); b++) {
-                if (intervals.get(b)[0] == low && intervals.get(b)[1] == high) bucket = b;
-            }
-            if (bucket < 0) {
-                if (intervals.size() == MAX_BUCKETS) return;
-                bucket = intervals.size();
-                intervals.add(new long[]{low, high});
-            }
-            bucketOf[node] = bucket;
-        }
-        if (intervals.size() < 2) return;
+        final int[] bucketOf = this.sortByDepth(intervals);
+        if (bucketOf == null || intervals.size() < 2) return;
         final FlatClimateTree[] buckets = new FlatClimateTree[intervals.size()];
-        final int[][] origins = new int[intervals.size()][];
+        final int[][] origins = new int[buckets.length][];
         for (int b = 0; b < buckets.length; b++) {
-            final boolean[] kept = new boolean[n];
+            final boolean[] kept = new boolean[this.childCount.length];
             this.keep(0, b, bucketOf, kept);
-            final int[] order = new int[n];
-            final int[] newFirst = new int[n];
-            final int[] newCount = new int[n];
-            int size = 1;
-            for (int i = 0; i < size; i++) {
-                final int node = order[i];
-                newFirst[i] = size;
-                for (int child = this.firstChild[node]; child < this.firstChild[node] + this.childCount[node]; child++) {
-                    if (kept[child]) order[size++] = child;
-                }
-                newCount[i] = size - newFirst[i];
-                if (newCount[i] == 0) newFirst[i] = 0;
-            }
-            final long[] min = new long[size * PARAMETERS];
-            final long[] max = new long[size * PARAMETERS];
-            for (int i = size - 1; i >= 0; i--) {
-                for (int p = 0; p < PARAMETERS; p++) {
-                    if (p == DEPTH) continue;
-                    if (newCount[i] == 0) {
-                        min[i * PARAMETERS + p] = this.min[order[i] * PARAMETERS + p];
-                        max[i * PARAMETERS + p] = this.max[order[i] * PARAMETERS + p];
-                    } else {
-                        long low = Long.MAX_VALUE;
-                        long high = Long.MIN_VALUE;
-                        for (int child = newFirst[i]; child < newFirst[i] + newCount[i]; child++) {
-                            low = Math.min(low, min[child * PARAMETERS + p]);
-                            high = Math.max(high, max[child * PARAMETERS + p]);
-                        }
-                        min[i * PARAMETERS + p] = low;
-                        max[i * PARAMETERS + p] = high;
-                    }
-                }
-            }
-            buckets[b] = new FlatClimateTree(min, max, Arrays.copyOf(newFirst, size), Arrays.copyOf(newCount, size), new Object[size]);
-            origins[b] = Arrays.copyOf(order, size);
+            origins[b] = this.breadthFirst(kept);
+            buckets[b] = this.withoutDepth(origins[b], kept);
         }
-        final long[] depthMin = new long[intervals.size()];
-        final long[] depthMax = new long[intervals.size()];
-        for (int b = 0; b < depthMin.length; b++) {
-            depthMin[b] = intervals.get(b)[0];
-            depthMax[b] = intervals.get(b)[1];
-        }
-        this.rank = rank;
-        this.depthMin = depthMin;
-        this.depthMax = depthMax;
+        this.rank = this.searchOrder();
+        this.depthMin = intervals.stream().mapToLong(interval -> interval[0]).toArray();
+        this.depthMax = intervals.stream().mapToLong(interval -> interval[1]).toArray();
         this.origins = origins;
         this.buckets = buckets;
     }
 
-    private boolean keep(int node, int bucket, int[] bucketOf, boolean[] kept) {
-        boolean any;
-        if (this.childCount[node] == 0) {
-            any = bucketOf[node] == bucket;
-        } else {
-            any = false;
-            for (int child = this.firstChild[node]; child < this.firstChild[node] + this.childCount[node]; child++) {
-                any |= this.keep(child, bucket, bucketOf, kept);
+    private int[] sortByDepth(List<long[]> intervals) {
+        final int[] bucketOf = new int[this.childCount.length];
+        for (int node = 0; node < bucketOf.length; node++) {
+            if (this.childCount[node] != 0) continue;
+            final long low = this.min[node * PARAMETERS + DEPTH];
+            final long high = this.max[node * PARAMETERS + DEPTH];
+            int bucket = 0;
+            while (bucket < intervals.size() && (intervals.get(bucket)[0] != low || intervals.get(bucket)[1] != high)) bucket++;
+            if (bucket == MAX_BUCKETS) return null;
+            if (bucket == intervals.size()) intervals.add(new long[]{low, high});
+            bucketOf[node] = bucket;
+        }
+        return bucketOf;
+    }
+
+    private int[] searchOrder() {
+        final int[] rank = new int[this.childCount.length];
+        final int[] stack = new int[rank.length];
+        int top = 1;
+        for (int next = 0; top > 0; next++) {
+            final int node = stack[--top];
+            rank[node] = next;
+            for (int child = this.childCount[node] - 1; child >= 0; child--) stack[top++] = this.firstChild[node] + child;
+        }
+        return rank;
+    }
+
+    private int[] breadthFirst(boolean[] kept) {
+        final int[] order = new int[kept.length];
+        int size = 1;
+        for (int i = 0; i < size; i++) {
+            final int first = this.firstChild[order[i]];
+            for (int child = first; child < first + this.childCount[order[i]]; child++) {
+                if (kept[child]) order[size++] = child;
             }
         }
-        kept[node] = any;
-        return any;
+        return Arrays.copyOf(order, size);
+    }
+
+    private FlatClimateTree withoutDepth(int[] order, boolean[] kept) {
+        final int size = order.length;
+        final int[] firstChild = new int[size];
+        final int[] childCount = new int[size];
+        int next = 1;
+        for (int i = 0; i < size; i++) {
+            final int first = this.firstChild[order[i]];
+            for (int child = first; child < first + this.childCount[order[i]]; child++) {
+                if (kept[child]) childCount[i]++;
+            }
+            if (childCount[i] > 0) firstChild[i] = next;
+            next += childCount[i];
+        }
+        final long[] min = new long[size * PARAMETERS];
+        final long[] max = new long[size * PARAMETERS];
+        for (int i = size - 1; i >= 0; i--) {
+            for (int p = 0; p < PARAMETERS; p++) {
+                if (p == DEPTH) continue;
+                final boolean leaf = childCount[i] == 0;
+                long low = leaf ? this.min[order[i] * PARAMETERS + p] : Long.MAX_VALUE;
+                long high = leaf ? this.max[order[i] * PARAMETERS + p] : Long.MIN_VALUE;
+                for (int child = firstChild[i]; child < firstChild[i] + childCount[i]; child++) {
+                    low = Math.min(low, min[child * PARAMETERS + p]);
+                    high = Math.max(high, max[child * PARAMETERS + p]);
+                }
+                min[i * PARAMETERS + p] = low;
+                max[i * PARAMETERS + p] = high;
+            }
+        }
+        return new FlatClimateTree(min, max, firstChild, childCount, new Object[size]);
+    }
+
+    private boolean keep(int node, int bucket, int[] bucketOf, boolean[] kept) {
+        kept[node] = this.childCount[node] == 0 && bucketOf[node] == bucket;
+        for (int child = this.firstChild[node]; child < this.firstChild[node] + this.childCount[node]; child++) {
+            kept[node] |= this.keep(child, bucket, bucketOf, kept);
+        }
+        return kept[node];
     }
 
     public static FlatClimateTree build(Climate.ParameterList<?> list) {

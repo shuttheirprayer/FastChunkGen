@@ -1,8 +1,7 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.fill;
 
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.CellBounds;
-import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.Config;
-import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.SectionFill;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.SectionWriter;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -46,7 +45,7 @@ public abstract class MixinNoiseBasedChunkGenerator {
         cells.fcg$beginCellSorting(defaultBlock != AIR && !voidTerrain);
         noiseChunk.initializeForFirstCellX();
         final BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-        final SectionFill fill = Config.writeNoiseDirectly ? new SectionFill() : null;
+        final SectionWriter[] writers = new SectionWriter[chunk.getSectionsCount()];
         final int cellWidth = cells.fcg$cellWidth();
         final int cellHeight = cells.fcg$cellHeight();
         final int cellCountXZ = 16 / cellWidth;
@@ -55,8 +54,9 @@ public abstract class MixinNoiseBasedChunkGenerator {
             noiseChunk.advanceCellX(cellX);
 
             for (int cellZ = 0; cellZ < cellCountXZ; ++cellZ) {
-                int sectionIndex = chunk.getSectionsCount() - 1;
-                LevelChunkSection section = chunk.getSection(sectionIndex);
+                int sectionIndex = -1;
+                LevelChunkSection section = null;
+                SectionWriter writer = null;
 
                 for (int cellY = cellCountY - 1; cellY >= 0; --cellY) {
                     noiseChunk.selectCellYZ(cellY, cellZ);
@@ -70,20 +70,19 @@ public abstract class MixinNoiseBasedChunkGenerator {
                         if (sectionIndex != index) {
                             sectionIndex = index;
                             section = chunk.getSection(index);
+                            writer = writers[index];
+                            if (writer == null) writer = writers[index] = new SectionWriter(section);
                         }
 
                         if (mode == CellBounds.SOLID) {
-                            for (int xInCell = 0; xInCell < cellWidth; ++xInCell) {
-                                final int x = minX + cellX * cellWidth + xInCell;
-                                for (int zInCell = 0; zInCell < cellWidth; ++zInCell) {
-                                    final int z = minZ + cellZ * cellWidth + zInCell;
-                                    final BlockState state = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, defaultBlock);
-                                    if (state != AIR) {
-                                        if (fill == null || !fill.write(section, x & 15, localY, z & 15, state)) section.setBlockState(x & 15, localY, z & 15, state, false);
-                                        fcg$updateHeightmap(oceanFloor, oceanFloorDone, x & 15, y, z & 15, state);
-                                        fcg$updateHeightmap(worldSurface, worldSurfaceDone, x & 15, y, z & 15, state);
-                                    }
+                            final int x = cellX * cellWidth;
+                            for (int zInCell = 0; zInCell < cellWidth; ++zInCell) {
+                                final int z = cellZ * cellWidth + zInCell;
+                                if (!writer.writeRow(x, localY, z, cellWidth, defaultBlock)) {
+                                    for (int xInCell = 0; xInCell < cellWidth; ++xInCell) section.setBlockState(x + xInCell, localY, z, defaultBlock, false);
                                 }
+                                fcg$updateHeightmapRow(oceanFloor, oceanFloorDone, x, y, z, cellWidth, defaultBlock);
+                                fcg$updateHeightmapRow(worldSurface, worldSurfaceDone, x, y, z, cellWidth, defaultBlock);
                             }
                             continue;
                         }
@@ -101,10 +100,10 @@ public abstract class MixinNoiseBasedChunkGenerator {
                                 if (state == null) state = defaultBlock;
                                 state = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, state);
                                 if (state != AIR && !voidTerrain) {
-                                    if (fill == null || !fill.write(section, localX, localY, localZ, state)) section.setBlockState(localX, localY, localZ, state, false);
+                                    if (!writer.write(localX, localY, localZ, state)) section.setBlockState(localX, localY, localZ, state, false);
                                     fcg$updateHeightmap(oceanFloor, oceanFloorDone, localX, y, localZ, state);
                                     fcg$updateHeightmap(worldSurface, worldSurfaceDone, localX, y, localZ, state);
-                                    if (aquifer.shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) {
+                                    if (!state.getFluidState().isEmpty() && aquifer.shouldScheduleFluidUpdate()) {
                                         mutable.set(x, y, z);
                                         chunk.markPosForPostprocessing(mutable);
                                     }
@@ -119,7 +118,17 @@ public abstract class MixinNoiseBasedChunkGenerator {
         }
 
         noiseChunk.stopInterpolation();
+        for (SectionWriter writer : writers) {
+            if (writer != null) writer.finish();
+        }
         return chunk;
+    }
+
+    @Unique
+    private static void fcg$updateHeightmapRow(Heightmap heightmap, long[] done, int x, int y, int z, int width, BlockState state) {
+        final long row = (1L << width) - 1L << ((z & 3) << 4 | x);
+        if ((done[z >> 2] & row) == row) return;
+        for (int i = 0; i < width; i++) fcg$updateHeightmap(heightmap, done, x + i, y, z, state);
     }
 
     @Unique

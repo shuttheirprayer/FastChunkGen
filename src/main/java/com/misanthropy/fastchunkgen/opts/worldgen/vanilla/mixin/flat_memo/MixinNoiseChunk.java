@@ -1,6 +1,7 @@
 package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.flat_memo;
 
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.FlatColumnMemos;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.NoiseMemory;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseChunk;
@@ -24,7 +25,7 @@ public abstract class MixinNoiseChunk implements FlatColumnMemos.Chunk {
     private void fcg$joinFlatColumnMemos(int cellCountXZ, RandomState random, int firstX, int firstZ, NoiseSettings settings,
                                          DensityFunctions.BeardifierOrMarker beardifier, NoiseGeneratorSettings generatorSettings,
                                          Aquifer.FluidPicker fluidPicker, Blender blender, CallbackInfo ci) {
-        if (blender == Blender.empty()) this.fcg$flatMemos = FlatColumnMemos.of(random);
+        if (blender == Blender.empty()) this.fcg$flatMemos = NoiseMemory.of(random).flatColumns();
     }
 
     @Override

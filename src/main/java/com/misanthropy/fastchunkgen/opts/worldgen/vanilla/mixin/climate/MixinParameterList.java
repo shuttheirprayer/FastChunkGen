@@ -19,6 +19,9 @@ public abstract class MixinParameterList<T> {
     private static final Object FCG$UNSUPPORTED = new Object();
 
     @Unique
+    private static final int FCG$CHECK_EVERY = 1 << 16;
+
+    @Unique
     private volatile Object fcg$flat;
 
     @SuppressWarnings("unchecked")
@@ -29,15 +32,10 @@ public abstract class MixinParameterList<T> {
         if (flat == FCG$UNSUPPORTED) return;
         if (ShortcutVerify.CLIMATE.broken()) return;
         final T found = (T) ((FlatClimateTree) flat).find(target);
-        if (ShortcutVerify.ENABLED) {
+        if (ShortcutVerify.ENABLED || ThreadLocalRandom.current().nextInt(FCG$CHECK_EVERY) == 0) {
             final Climate.ParameterList<T> self = (Climate.ParameterList<T>) (Object) this;
             final T brute = self.findValueBruteForce(target);
-            ShortcutVerify.CLIMATE.record(found == brute || fcg$fitness(self, found, target) == fcg$fitness(self, brute, target), target);
-        } else if (ThreadLocalRandom.current().nextInt(4096) == 0) {
-            final Climate.ParameterList<T> self = (Climate.ParameterList<T>) (Object) this;
-            final T brute = self.findValueBruteForce(target);
-            if (found != brute && fcg$fitness(self, found, target) != fcg$fitness(self, brute, target)) {
-                ShortcutVerify.CLIMATE.broke(target);
+            if (!ShortcutVerify.CLIMATE.check(found == brute || fcg$fitness(self, found, target) == fcg$fitness(self, brute, target), target)) {
                 cir.setReturnValue(brute);
                 return;
             }

@@ -6,25 +6,18 @@ import net.minecraft.util.KeyDispatchDataCodec;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
 import net.minecraft.world.level.levelgen.NoiseRouter;
-import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.synth.BlendedNoise;
 
 import java.lang.reflect.Field;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import java.util.WeakHashMap;
 
 public final class ColumnMarker implements DensityFunction {
 
     private static final String DENSITY_FUNCTIONS = "net.minecraft.world.level.levelgen.DensityFunctions$";
     private static final String LITHOFORM = "com.misanthropy.lithoform.bowl.";
     private static final int WORTH_CACHING = 12, WORTH_SHARING = 24;
-    private static final Map<RandomState, Hoisted> HOISTED = Collections.synchronizedMap(new WeakHashMap<>());
-
-    private record Hoisted(NoiseRouter from, NoiseRouter to) {
-    }
 
     final DensityFunction inner;
     private final int id;
@@ -41,16 +34,7 @@ public final class ColumnMarker implements DensityFunction {
         return this.point ? new PointNoise(this.inner) : new ColumnNoise(this.inner, minX, minZ, size);
     }
 
-    public static NoiseRouter hoist(RandomState random, NoiseRouter router) {
-        Hoisted hoisted = HOISTED.get(random);
-        if (hoisted == null || hoisted.from != router) {
-            hoisted = new Hoisted(router, hoisted(router));
-            HOISTED.put(random, hoisted);
-        }
-        return hoisted.to;
-    }
-
-    private static NoiseRouter hoisted(NoiseRouter r) {
+    static NoiseRouter hoist(NoiseRouter r) {
         DensityFunction density;
         try {
             final Hoister hoister = new Hoister();

@@ -7,6 +7,7 @@ import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.ReusableSurfaceRules;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.surface.ISurfaceContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -29,9 +30,19 @@ public class MixinSurfaceSystem {
     @Unique
     private final ConcurrentLinkedQueue<ReusableSurfaceRules> fcg$reusableRules = new ConcurrentLinkedQueue<>();
 
+    @Unique
+    private volatile ReusableSurfaceRules.Verdict fcg$verdict;
+
+    @Unique
+    private boolean fcg$reusable(SurfaceRules.RuleSource source) {
+        final ReusableSurfaceRules.Verdict verdict = ReusableSurfaceRules.verdict(this.fcg$verdict, source);
+        this.fcg$verdict = verdict;
+        return verdict.reusable();
+    }
+
     @Inject(method = "buildSurface", at = @At("HEAD"))
-    private void fcg$checkPerChunkPruning(CallbackInfo ci, @Share("fcg$pruned") LocalBooleanRef prunedRef) {
-        prunedRef.set(ReusableSurfaceRules.hasModernFixPossibleBiomes());
+    private void fcg$checkPerChunkPruning(CallbackInfo ci, @Local(argsOnly = true) SurfaceRules.RuleSource source, @Share("fcg$pruned") LocalBooleanRef prunedRef) {
+        prunedRef.set(ReusableSurfaceRules.hasModernFixPossibleBiomes() || !this.fcg$reusable(source));
     }
 
     @WrapOperation(method = "buildSurface", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/SurfaceRules$RuleSource;apply(Ljava/lang/Object;)Ljava/lang/Object;"))
@@ -69,7 +80,7 @@ public class MixinSurfaceSystem {
                                                              Operation<SurfaceRules.Context> original,
                                                              @Local(argsOnly = true) SurfaceRules.RuleSource source,
                                                              @Share("fcg$topMaterialRules") LocalRef<ReusableSurfaceRules> reusableRef) {
-        final ReusableSurfaceRules reusable = this.fcg$reusableRules.poll();
+        final ReusableSurfaceRules reusable = this.fcg$reusable(source) ? this.fcg$reusableRules.poll() : null;
         if (reusable != null && reusable.matches(source, randomState, generationContext)) {
             reusable.repoint(chunk, noiseChunk, biomeGetter, generationContext);
             reusableRef.set(reusable);
@@ -83,8 +94,9 @@ public class MixinSurfaceSystem {
                                              @Share("fcg$topMaterialRules") LocalRef<ReusableSurfaceRules> reusableRef) {
         ReusableSurfaceRules reusable = reusableRef.get();
         if (reusable == null) {
+            if (!this.fcg$reusable(source)) return original.call(source, context);
             final SurfaceRules.Context fresh = (SurfaceRules.Context) context;
-            final ISurfaceRulesContext access = (ISurfaceRulesContext) (Object) fresh;
+            final ISurfaceContext access = (ISurfaceContext) (Object) fresh;
             reusable = new ReusableSurfaceRules(source, access.fcg$getRandomState(), access.fcg$getGenerationContext(), fresh, (SurfaceRules.SurfaceRule) original.call(source, fresh));
             reusableRef.set(reusable);
         }

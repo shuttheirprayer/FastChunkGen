@@ -52,7 +52,7 @@ public class Config {
 
     public static final boolean optimizeStructureGeneration = new ConfigSystem.ConfigAccessor()
             .key("vanillaWorldGenOptimizations.optimizeStructureGeneration")
-            .comment("Reuse structure decoration groups and random spread positions, and scan vanilla piece lists without iterators.")
+            .comment("Reuse structure decoration groups and random spread positions.")
             .incompatibleMod("structure_omg_optimization", "*")
             .getBoolean(true, false);
 

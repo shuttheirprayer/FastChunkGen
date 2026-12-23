@@ -55,15 +55,10 @@ public final class UniformCellBiomes implements Function<BlockPos, Holder<Biome>
         if (ShortcutVerify.BIOME_ZOOM.broken()) return this.fallback.apply(pos);
         final Holder<Biome> biome = mixed.biome(pos.getX() - 2, pos.getY() - 2, pos.getZ() - 2);
         final int n = ++this.mixedCalls;
-        if (ShortcutVerify.ENABLED || n == 1 || ShortcutVerify.due(n)) {
-            final Holder<Biome> expected = this.fallback.apply(pos);
-            if (ShortcutVerify.ENABLED) ShortcutVerify.BIOME_ZOOM.record(expected == biome, pos.immutable());
-            if (expected != biome) {
-                ShortcutVerify.BIOME_ZOOM.broke(pos.immutable());
-                return expected;
-            }
-        }
-        return biome;
+        if (n != 1 && !ShortcutVerify.due(n)) return biome;
+        final Holder<Biome> expected = this.fallback.apply(pos);
+        ShortcutVerify.BIOME_ZOOM.check(biome, expected, pos);
+        return expected;
     }
 
     private Object cell(int qx, int qy, int qz) {

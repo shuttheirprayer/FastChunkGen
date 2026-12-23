@@ -17,25 +17,12 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Arrays;
 
 @Mixin(Aquifer.NoiseBasedAquifer.class)
 public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
-
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_1 = 64 - BlockPos.X_OFFSET - BlockPos.PACKED_X_LENGTH;
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_2 = 64 - BlockPos.PACKED_X_LENGTH;
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_3 = 64 - BlockPos.PACKED_Y_LENGTH;
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_4 = 64 - BlockPos.PACKED_Y_LENGTH;
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_5 = 64 - BlockPos.Z_OFFSET - BlockPos.PACKED_Z_LENGTH;
-    @Unique
-    private static final int WATER_LEVEL_MAGIC_6 = 64 - BlockPos.PACKED_Z_LENGTH;
-
 
     @Shadow
     @Final
@@ -58,10 +45,6 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
     @Shadow @Final private long[] aquiferLocationCache;
 
     @Shadow @Final private PositionalRandomFactory positionalRandomFactory;
-
-    @Shadow
-    @Final
-    private Aquifer.FluidStatus[] aquiferCache;
 
     @Shadow
     @Final
@@ -94,6 +77,12 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
     private final long[] fcg$positions = new long[12];
     @Unique
     private int fcg$window = -1;
+    @Unique
+    private double fcg$barrier;
+    @Unique
+    private boolean fcg$airUpdatePending;
+    @Unique
+    private int fcg$airX, fcg$airY, fcg$airZ;
 
     @Unique
     private int[] fcg$centersFor(int l, int m, int n) {
@@ -106,9 +95,9 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
                     for (int w = 0; w <= 1; ++w) {
                         long pos = this.fcg$location(l + u, m + v, n + w);
                         this.fcg$positions[i] = pos;
-                        centers[i * 3] = (int) (pos >> WATER_LEVEL_MAGIC_2);
-                        centers[i * 3 + 1] = (int) ((pos << WATER_LEVEL_MAGIC_3) >> WATER_LEVEL_MAGIC_4);
-                        centers[i * 3 + 2] = (int) ((pos << WATER_LEVEL_MAGIC_5) >> WATER_LEVEL_MAGIC_6);
+                        centers[i * 3] = BlockPos.getX(pos);
+                        centers[i * 3 + 1] = BlockPos.getY(pos);
+                        centers[i * 3 + 2] = BlockPos.getZ(pos);
                         ++i;
                     }
                 }
@@ -131,205 +120,100 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
      */
     @Overwrite
     @Nullable
-    public BlockState computeSubstance(DensityFunction.FunctionContext arg, double d) {
-        final int blockX = arg.blockX();
-        final int blockY = arg.blockY();
-        final int blockZ = arg.blockZ();
-        if (d > 0.0) {
-            this.shouldScheduleFluidUpdate = false;
-            return null;
-        } else {
-            Aquifer.FluidStatus fluidLevel = this.globalFluidPicker.computeFluid(blockX, blockY, blockZ);
-            if (fluidLevel.at(blockY).is(Blocks.LAVA)) {
-                this.shouldScheduleFluidUpdate = false;
-                return Blocks.LAVA.defaultBlockState();
-            } else {
-                int l = Math.floorDiv(blockX - 5, 16);
-                int m = Math.floorDiv(blockY + 1, 12);
-                int n = Math.floorDiv(blockZ - 5, 16);
-                if (blockY - 5 >= fluidLevel.fluidLevel && blockY - 5 >= this.fcg$maxFluidLevel(l, m, n)) {
-                    this.shouldScheduleFluidUpdate = this.fcg$highAirFluidUpdate(blockX, blockY, blockZ, l, m, n);
-                    return Blocks.AIR.defaultBlockState();
-                }
-                int o = Integer.MAX_VALUE;
-                int p = Integer.MAX_VALUE;
-                int q = Integer.MAX_VALUE;
-                int[] centers = this.fcg$centersFor(l, m, n);
-                for (int i = 0; i < 12; ++i) {
-                    int ad = centers[i * 3] - blockX;
-                    int ae = centers[i * 3 + 1] - blockY;
-                    int af = centers[i * 3 + 2] - blockZ;
-                    int candidate = ((ad * ad + ae * ae + af * af) << 4) | (11 - i);
-                    int next = Math.max(o, candidate);
-                    o = Math.min(o, candidate);
-                    q = Math.min(q, Math.max(p, next));
-                    p = Math.min(p, next);
-                }
-                long r = this.fcg$positions[11 - (o & 15)];
-                long s = this.fcg$positions[11 - (p & 15)];
-                long t = this.fcg$positions[11 - (q & 15)];
-                o >>>= 4;
-                p >>>= 4;
-                q >>>= 4;
-                Aquifer.FluidStatus fluidLevel2 = this.getAquiferStatus(r);
-                double e = 1.0 - Math.abs(p - o) / 25.0; // C2ME - inline
-                final BlockState fluidLevel2BlockState = fluidLevel2.at(blockY);
-                if (e <= 0.0) {
-                    this.shouldScheduleFluidUpdate = e >= FLOWING_UPDATE_SIMULARITY;
-                    return fluidLevel2BlockState;
-                } else {
-                    final boolean fluidLevel2BlockStateOfWater = fluidLevel2BlockState.is(Blocks.WATER);
-                    if (fluidLevel2BlockStateOfWater && this.globalFluidPicker.computeFluid(blockX, blockY - 1, blockZ).at(blockY - 1).is(Blocks.LAVA)) {
-                        this.shouldScheduleFluidUpdate = true;
-                        return fluidLevel2BlockState;
-                    } else {
-                        double mutableDouble = Double.NaN;
-                        Aquifer.FluidStatus fluidLevel3 = this.getAquiferStatus(s);
-                        double result1;
-                        final BlockState fluidLevel3BlockState = fluidLevel3.at(blockY);
-                        final boolean fluidLevel2BlockStateOfLava = fluidLevel2BlockState.is(Blocks.LAVA);
-                        final boolean fluidLevel3BlockStateOfLava = fluidLevel3BlockState.is(Blocks.LAVA);
-                        final boolean fluidLevel3BlockStateOfWater = fluidLevel3BlockState.is(Blocks.WATER);
-                        if ((!fluidLevel2BlockStateOfLava || !fluidLevel3BlockStateOfWater) && (!fluidLevel2BlockStateOfWater || !fluidLevel3BlockStateOfLava)) {
-                            int j2 = Math.abs(fluidLevel2.fluidLevel - fluidLevel3.fluidLevel);
-                            if (j2 == 0) {
-                                result1 = 0.0;
-                            } else {
-                                double d2 = 0.5 * (fluidLevel2.fluidLevel + fluidLevel3.fluidLevel);
-                                double e2 = blockY + 0.5 - d2;
-                                double f2 = j2 / 2.0;
-                                double o2 = f2 - Math.abs(e2);
-                                double q2;
-                                if (e2 > 0.0) {
-                                    double p2 = 0.0 + o2;
-                                    q2 = p2 > 0.0 ? p2 / 1.5 : p2 / 2.5;
-                                } else {
-                                    double p2 = 3.0 + o2;
-                                    q2 = p2 > 0.0 ? p2 / 3.0 : p2 / 10.0;
-                                }
-
-                                double r2;
-                                if (!(q2 < -2.0) && !(q2 > 2.0)) {
-                                    double t2 = this.barrierNoise.compute(arg);
-                                    mutableDouble = t2;
-                                    r2 = t2;
-                                } else {
-                                    r2 = 0.0;
-                                }
-
-                                result1 = 2.0 * (r2 + q2);
-                            }
-                        } else {
-                            result1 = 2.0;
-                        }
-                        double f = e * result1;
-                        if (d + f > 0.0) {
-                            this.shouldScheduleFluidUpdate = false;
-                            return null;
-                        } else {
-                            Aquifer.FluidStatus fluidLevel4 = this.getAquiferStatus(t);
-                            double g = 1.0 - (double) Math.abs(q - o) / 25.0;
-                            final BlockState fluidLevel4BlockState = fluidLevel4.at(blockY);
-                            final boolean fluidLevel4BlockStateOfWater = fluidLevel4BlockState.is(Blocks.WATER);
-                            final boolean fluidLevel4BlockStateOfLava = fluidLevel4BlockState.is(Blocks.LAVA);
-                            if (g > 0.0) {
-                                double result;
-                                if ((!fluidLevel2BlockStateOfLava || !fluidLevel4BlockStateOfWater) && (!fluidLevel2BlockStateOfWater || !fluidLevel4BlockStateOfLava)) {
-                                    int j1 = Math.abs(fluidLevel2.fluidLevel - fluidLevel4.fluidLevel);
-                                    if (j1 == 0) {
-                                        result = 0.0;
-                                    } else {
-                                        double d1 = 0.5 * (fluidLevel2.fluidLevel + fluidLevel4.fluidLevel);
-                                        double e1 = blockY + 0.5 - d1;
-                                        double f1 = j1 / 2.0;
-                                        double o1 = f1 - Math.abs(e1);
-                                        double q1;
-                                        if (e1 > 0.0) {
-                                            double p1 = 0.0 + o1;
-                                            q1 = p1 > 0.0 ? p1 / 1.5 : p1 / 2.5;
-                                        } else {
-                                            double p1 = 3.0 + o1;
-                                            q1 = p1 > 0.0 ? p1 / 3.0 : p1 / 10.0;
-                                        }
-
-                                        double r1;
-                                        if (!(q1 < -2.0) && !(q1 > 2.0)) {
-                                            if (Double.isNaN(mutableDouble)) {
-                                                double t1 = this.barrierNoise.compute(arg);
-                                                mutableDouble = t1;
-                                                r1 = t1;
-                                            } else {
-                                                r1 = mutableDouble;
-                                            }
-                                        } else {
-                                            r1 = 0.0;
-                                        }
-
-                                        result = 2.0 * (r1 + q1);
-                                    }
-                                } else {
-                                    result = 2.0;
-                                }
-                                double h = e * g * result;
-                                if (d + h > 0.0) {
-                                    this.shouldScheduleFluidUpdate = false;
-                                    return null;
-                                }
-                            }
-
-                            double h = 1.0 - (double) Math.abs(q - p) / 25.0;
-                            if (h > 0.0) {
-                                double result;
-                                if ((!fluidLevel3BlockStateOfLava || !fluidLevel4BlockStateOfWater) && (!fluidLevel3BlockStateOfWater || !fluidLevel4BlockStateOfLava)) {
-                                    int j1 = Math.abs(fluidLevel3.fluidLevel - fluidLevel4.fluidLevel);
-                                    if (j1 == 0) {
-                                        result = 0.0;
-                                    } else {
-                                        double d1 = 0.5 * (fluidLevel3.fluidLevel + fluidLevel4.fluidLevel);
-                                        double e1 = blockY + 0.5 - d1;
-                                        double f1 = j1 / 2.0;
-                                        double o1 = f1 - Math.abs(e1);
-                                        double q1;
-                                        if (e1 > 0.0) {
-                                            double p1 = 0.0 + o1;
-                                            q1 = p1 > 0.0 ? p1 / 1.5 : p1 / 2.5;
-                                        } else {
-                                            double p1 = 3.0 + o1;
-                                            q1 = p1 > 0.0 ? p1 / 3.0 : p1 / 10.0;
-                                        }
-
-                                        double r1;
-                                        if (!(q1 < -2.0) && !(q1 > 2.0)) {
-                                            if (Double.isNaN(mutableDouble)) {
-                                                double t1 = this.barrierNoise.compute(arg);
-                                                mutableDouble = t1;
-                                                r1 = t1;
-                                            } else {
-                                                r1 = mutableDouble;
-                                            }
-                                        } else {
-                                            r1 = 0.0;
-                                        }
-
-                                        result = 2.0 * (r1 + q1);
-                                    }
-                                } else {
-                                    result = 2.0;
-                                }
-                                double ah = e * h * result;
-                                if (d + ah > 0.0) {
-                                    this.shouldScheduleFluidUpdate = false;
-                                    return null;
-                                }
-                            }
-
-                            this.shouldScheduleFluidUpdate = true;
-                            return fluidLevel2BlockState;
-                        }
-                    }
-                }
-            }
+    public BlockState computeSubstance(DensityFunction.FunctionContext context, double density) {
+        this.fcg$airUpdatePending = false;
+        this.shouldScheduleFluidUpdate = false;
+        if (density > 0.0D) return null;
+        final int x = context.blockX();
+        final int y = context.blockY();
+        final int z = context.blockZ();
+        final Aquifer.FluidStatus global = this.globalFluidPicker.computeFluid(x, y, z);
+        if (global.at(y).is(Blocks.LAVA)) return Blocks.LAVA.defaultBlockState();
+        final int l = Math.floorDiv(x - 5, 16);
+        final int m = Math.floorDiv(y + 1, 12);
+        final int n = Math.floorDiv(z - 5, 16);
+        if (y - 5 >= global.fluidLevel && y - 5 >= this.fcg$maxFluidLevel(l, m, n)) {
+            this.fcg$airAt(x, y, z);
+            return Blocks.AIR.defaultBlockState();
         }
+        int o = Integer.MAX_VALUE;
+        int p = Integer.MAX_VALUE;
+        int q = Integer.MAX_VALUE;
+        final int[] centers = this.fcg$centersFor(l, m, n);
+        for (int i = 0; i < 12; ++i) {
+            final int dx = centers[i * 3] - x;
+            final int dy = centers[i * 3 + 1] - y;
+            final int dz = centers[i * 3 + 2] - z;
+            final int candidate = ((dx * dx + dy * dy + dz * dz) << 4) | (11 - i);
+            final int next = Math.max(o, candidate);
+            o = Math.min(o, candidate);
+            q = Math.min(q, Math.max(p, next));
+            p = Math.min(p, next);
+        }
+        final long firstPos = this.fcg$positions[11 - (o & 15)];
+        final long secondPos = this.fcg$positions[11 - (p & 15)];
+        final long thirdPos = this.fcg$positions[11 - (q & 15)];
+        o >>>= 4;
+        p >>>= 4;
+        q >>>= 4;
+        final Aquifer.FluidStatus first = this.getAquiferStatus(firstPos);
+        final BlockState state = first.at(y);
+        final double toSecond = fcg$similarity(o, p);
+        if (toSecond <= 0.0D) {
+            this.shouldScheduleFluidUpdate = toSecond >= FLOWING_UPDATE_SIMULARITY;
+            return state;
+        }
+        if (state.is(Blocks.WATER) && this.globalFluidPicker.computeFluid(x, y - 1, z).at(y - 1).is(Blocks.LAVA)) {
+            this.shouldScheduleFluidUpdate = true;
+            return state;
+        }
+        this.fcg$barrier = Double.NaN;
+        final Aquifer.FluidStatus second = this.getAquiferStatus(secondPos);
+        if (density + toSecond * this.fcg$pressure(context, y, first, second) > 0.0D) return null;
+        final Aquifer.FluidStatus third = this.getAquiferStatus(thirdPos);
+        final double toThird = fcg$similarity(o, q);
+        if (toThird > 0.0D && density + toSecond * toThird * this.fcg$pressure(context, y, first, third) > 0.0D) return null;
+        final double secondToThird = fcg$similarity(p, q);
+        if (secondToThird > 0.0D && density + toSecond * secondToThird * this.fcg$pressure(context, y, second, third) > 0.0D) return null;
+        this.shouldScheduleFluidUpdate = true;
+        return state;
+    }
+
+    @Unique
+    private static double fcg$similarity(int near, int far) {
+        return 1.0D - Math.abs(far - near) / 25.0D;
+    }
+
+    @Unique
+    private double fcg$pressure(DensityFunction.FunctionContext context, int y, Aquifer.FluidStatus first, Aquifer.FluidStatus second) {
+        final BlockState firstState = first.at(y);
+        final BlockState secondState = second.at(y);
+        if (firstState.is(Blocks.LAVA) && secondState.is(Blocks.WATER) || firstState.is(Blocks.WATER) && secondState.is(Blocks.LAVA)) return 2.0D;
+        final int difference = Math.abs(first.fluidLevel - second.fluidLevel);
+        if (difference == 0) return 0.0D;
+        final double above = y + 0.5D - 0.5D * (first.fluidLevel + second.fluidLevel);
+        final double inside = difference / 2.0D - Math.abs(above);
+        final double pressure;
+        if (above > 0.0D) pressure = inside > 0.0D ? inside / 1.5D : inside / 2.5D;
+        else pressure = 3.0D + inside > 0.0D ? (3.0D + inside) / 3.0D : (3.0D + inside) / 10.0D;
+        if (pressure < -2.0D || pressure > 2.0D) return 2.0D * pressure;
+        if (Double.isNaN(this.fcg$barrier)) this.fcg$barrier = this.barrierNoise.compute(context);
+        return 2.0D * (this.fcg$barrier + pressure);
+    }
+
+    @Unique
+    private void fcg$airAt(int x, int y, int z) {
+        this.fcg$airUpdatePending = true;
+        this.fcg$airX = x;
+        this.fcg$airY = y;
+        this.fcg$airZ = z;
+    }
+
+    @Inject(method = "shouldScheduleFluidUpdate", at = @At("HEAD"))
+    private void fcg$findAirUpdate(CallbackInfoReturnable<Boolean> cir) {
+        if (!this.fcg$airUpdatePending) return;
+        this.fcg$airUpdatePending = false;
+        this.shouldScheduleFluidUpdate = this.fcg$highAirFluidUpdate(this.fcg$airX, this.fcg$airY, this.fcg$airZ);
     }
 
     @Unique
@@ -367,10 +251,10 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
 
     // above every nearby fluid level vanilla reaches its end with AIR (all pressures negative) and sets the flag from the two nearest aquifer centers
     @Unique
-    private boolean fcg$highAirFluidUpdate(int blockX, int blockY, int blockZ, int l, int m, int n) {
+    private boolean fcg$highAirFluidUpdate(int blockX, int blockY, int blockZ) {
         int o = Integer.MAX_VALUE;
         int p = Integer.MAX_VALUE;
-        int[] centers = this.fcg$centersFor(l, m, n);
+        int[] centers = this.fcg$centersFor(Math.floorDiv(blockX - 5, 16), Math.floorDiv(blockY + 1, 12), Math.floorDiv(blockZ - 5, 16));
         for (int i = 0; i < 12; ++i) {
             int ad = centers[i * 3] - blockX;
             int ae = centers[i * 3 + 1] - blockY;
@@ -379,13 +263,14 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
             p = Math.min(p, Math.max(o, ag));
             o = Math.min(o, ag);
         }
-        return 1.0 - Math.abs(p - o) / 25.0 >= FLOWING_UPDATE_SIMULARITY;
+        return fcg$similarity(o, p) >= FLOWING_UPDATE_SIMULARITY;
     }
 
     @Override
     public void fcg$skippedCell(boolean solid, int lastX, int lastY, int lastZ) {
-        this.shouldScheduleFluidUpdate = !solid && this.fcg$highAirFluidUpdate(lastX, lastY, lastZ,
-                Math.floorDiv(lastX - 5, 16), Math.floorDiv(lastY + 1, 12), Math.floorDiv(lastZ - 5, 16));
+        this.fcg$airUpdatePending = false;
+        this.shouldScheduleFluidUpdate = false;
+        if (!solid) this.fcg$airAt(lastX, lastY, lastZ);
     }
 
     @Override
@@ -411,27 +296,9 @@ public class MixinAquiferSamplerImpl implements CellBounds.HighAir {
         return true;
     }
 
-    /**
-     * @author ishland
-     * @reason optimize
-     */
-    @Overwrite
+    @Shadow
     private Aquifer.FluidStatus getAquiferStatus(long pos) {
-        int i = (int) ((pos << WATER_LEVEL_MAGIC_1) >> WATER_LEVEL_MAGIC_2); // C2ME - inline
-        int j = (int) ((pos << WATER_LEVEL_MAGIC_3) >> WATER_LEVEL_MAGIC_4); // C2ME - inline
-        int k = (int) ((pos << WATER_LEVEL_MAGIC_5) >> WATER_LEVEL_MAGIC_6); // C2ME - inline
-        int l = Math.floorDiv(i, 16); // C2ME - inline
-        int m = Math.floorDiv(j, 12); // C2ME - inline
-        int n = Math.floorDiv(k, 16); // C2ME - inline
-        int o = ((m - this.minGridY) * this.gridSizeZ + n - this.minGridZ) * this.gridSizeX + l - this.minGridX;
-        Aquifer.FluidStatus fluidLevel = this.aquiferCache[o];
-        if (fluidLevel != null) {
-            return fluidLevel;
-        } else {
-            Aquifer.FluidStatus fluidLevel2 = this.computeFluid(i, j, k);
-            this.aquiferCache[o] = fluidLevel2;
-            return fluidLevel2;
-        }
+        throw new AssertionError();
     }
 
     // vanilla computeFluid: the C2ME copy skipped the 1.19+ deep dark check and picked lava from the level before min(surface)

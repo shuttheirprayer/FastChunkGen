@@ -26,13 +26,14 @@ public abstract class MixinDecorationSteps {
     private Object fcg$groupStructures(Stream<Structure> stream, Collector<?, ?, ?> collector,
                                        Operation<Map<Integer, List<Structure>>> original,
                                        @Local(ordinal = 0) Registry<Structure> registry) {
+        if (ShortcutVerify.STEPS.broken()) return original.call(stream, collector);
         StructureSteps cached = fcg$steps;
         if (cached == null || cached.registry() != registry || cached.size() != registry.size()) {
             cached = StructureSteps.freeze(registry, original.call(stream, collector));
             fcg$steps = cached;
-        } else if (ShortcutVerify.ENABLED) {
+        } else if (ShortcutVerify.due()) {
             Map<Integer, List<Structure>> expected = original.call(stream, collector);
-            ShortcutVerify.STEPS.record(expected.equals(cached.groups()), registry.key());
+            ShortcutVerify.STEPS.check(expected.equals(cached.groups()), registry.key());
             return expected;
         }
         return cached.groups();

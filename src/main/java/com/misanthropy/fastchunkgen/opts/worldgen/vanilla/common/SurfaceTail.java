@@ -25,7 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
 public final class SurfaceTail {
@@ -41,19 +40,10 @@ public final class SurfaceTail {
     private static final byte OPEN = 3;
 
     private static final int MAX_DEPTH = 64;
-    private static final String NAMESPACED = "terrablender.worldgen.surface.NamespacedSurfaceRuleSource";
-    private static final int CANARY_COLUMNS = 256;
-
-    public static final ShortcutVerify VERIFY = ShortcutVerify.SURFACE_TAIL;
-    private static final AtomicInteger COLUMNS = new AtomicInteger();
+    public static final Plan NO_PLAN = new Plan(0, -1, new byte[0], new BlockState[0], new BlockState[0]);
+    static final String NAMESPACED = "terrablender.worldgen.surface.NamespacedSurfaceRuleSource";
 
     private SurfaceTail() {
-    }
-
-    public static boolean canaryColumn() {
-        if (ShortcutVerify.ENABLED) return true;
-        final int n = COLUMNS.incrementAndGet();
-        return n <= CANARY_COLUMNS || ShortcutVerify.due(n);
     }
 
     public static Plans plansFor(SurfaceRules.RuleSource source, WorldGenerationContext generation, BlockState defaultBlock, int minY, int maxY, Plans known) {
@@ -93,7 +83,8 @@ public final class SurfaceTail {
             if (result.kind == UNKNOWN || !result.solid) {
                 open = false;
             } else {
-                kinds[i] = result.kind;
+                final boolean unchanged = result.kind == STATE && result.state == defaultBlock;
+                kinds[i] = unchanged ? NONE : result.kind;
                 states[i] = result.state;
                 top = minY + i;
             }
@@ -197,6 +188,7 @@ public final class SurfaceTail {
         final Class<?> type = source.getClass();
         if (type == SurfaceRules.TestRuleSource.class) {
             final SurfaceRules.TestRuleSource test = (SurfaceRules.TestRuleSource) source;
+            if (test.ifTrue() == SurfaceRules.abovePreliminarySurface()) return;
             collectTests(test.ifTrue(), tests, depth + 1);
             collectTests(test.thenRun(), tests, depth + 1);
         } else if (type == SurfaceRules.SequenceRuleSource.class) {
@@ -250,9 +242,6 @@ public final class SurfaceTail {
             return inner;
         }
         return OPEN;
-    }
-
-    public record Canary(int x, int z, int bottom, BlockState[] expected) {
     }
 
     private record Key(Set<Holder<Biome>> biomes, boolean other) {
@@ -320,6 +309,7 @@ public final class SurfaceTail {
         private final byte[] kinds;
         private final BlockState[] states;
         private final BlockState[] swaps;
+        private final int[] changed;
 
         private Plan(int minY, int top, byte[] kinds, BlockState[] states, BlockState[] swaps) {
             this.minY = minY;
@@ -327,6 +317,12 @@ public final class SurfaceTail {
             this.kinds = kinds;
             this.states = states;
             this.swaps = swaps;
+            this.changed = new int[kinds.length];
+            for (int i = 0; i < kinds.length; i++) this.changed[i] = kinds[i] != NONE ? minY + i : i == 0 ? minY - 1 : this.changed[i - 1];
+        }
+
+        public int highestChange(int y) {
+            return y < this.minY ? y : this.changed[y - this.minY];
         }
 
         public int swapSections() {
@@ -334,7 +330,7 @@ public final class SurfaceTail {
         }
 
         public BlockState swap(int section) {
-            return section < this.swaps.length ? this.swaps[section] : null;
+            return this.swaps[section];
         }
 
         public boolean useful() {

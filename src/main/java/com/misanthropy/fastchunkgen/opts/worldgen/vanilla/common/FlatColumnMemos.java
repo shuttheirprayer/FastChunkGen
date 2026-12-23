@@ -2,13 +2,9 @@ package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common;
 
 import com.misanthropy.fastchunkgen.base.common.util.Log;
 import net.minecraft.world.level.levelgen.DensityFunction;
-import net.minecraft.world.level.levelgen.RandomState;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -23,24 +19,18 @@ public final class FlatColumnMemos {
     private static final int MAX_CACHES = 64;
     private static final int SLOTS = 1 << 12;
     private static final int CANARY = 256;
-    private static final int CHECK_EVERY = 4096;
     private static final VarHandle CELLS = MethodHandles.arrayElementVarHandle(long[].class);
-    private static final Map<RandomState, FlatColumnMemos> BY_STATE = Collections.synchronizedMap(new WeakHashMap<>());
     public static final Memo NONE = new Memo(null, null, false, 0L, 0L);
 
     private final AtomicReferenceArray<Memo> memos = new AtomicReferenceArray<>(MAX_CACHES);
     private final AtomicInteger canary = new AtomicInteger(CANARY);
     private volatile boolean ok = true;
 
-    private FlatColumnMemos() {
+    FlatColumnMemos() {
     }
 
-    public static FlatColumnMemos of(RandomState state) {
-        FlatColumnMemos memos = BY_STATE.get(state);
-        if (memos == null) {
-            memos = BY_STATE.computeIfAbsent(state, unused -> new FlatColumnMemos());
-        }
-        return memos.ok ? memos : null;
+    boolean usable() {
+        return this.ok;
     }
 
     public Memo memo(int index, DensityFunction wrapped) {
@@ -54,15 +44,13 @@ public final class FlatColumnMemos {
         return memo.matches(wrapped) ? memo : NONE;
     }
 
-    private boolean shouldCheck(Memo memo) {
-        if (ShortcutVerify.ENABLED) return true;
-        if (this.canary.get() > 0 && this.canary.decrementAndGet() >= 0) return true;
-        return (++memo.served & (CHECK_EVERY - 1)) == 0;
+    private boolean shouldCheck(int served) {
+        return ShortcutVerify.due(served) || this.canary.get() > 0 && this.canary.decrementAndGet() >= 0;
     }
 
     private double checked(double remembered, double computed, int x, int z) {
         final boolean same = Double.doubleToRawLongBits(remembered) == Double.doubleToRawLongBits(computed);
-        if (ShortcutVerify.ENABLED) ShortcutVerify.FLAT_COLUMNS.record(same, x + "," + z);
+        if (ShortcutVerify.ENABLED) ShortcutVerify.FLAT_COLUMNS.check(same, x + "," + z);
         if (!same && this.ok) {
             this.ok = false;
             Log.MAIN.error("Flat cache column memo switched off for one world generator: a remembered column at {},{} differed from the original evaluation ({} vs {})", x, z, remembered, computed);
@@ -78,7 +66,6 @@ public final class FlatColumnMemos {
         private final long min;
         private final long max;
         private volatile long[] cells;
-        private int served;
 
         private Memo(FlatColumnMemos owner, Class<?> type, boolean usable, long min, long max) {
             this.owner = owner;
@@ -125,8 +112,8 @@ public final class FlatColumnMemos {
             }
         }
 
-        public boolean shouldCheck() {
-            return this.owner.shouldCheck(this);
+        public boolean shouldCheck(int served) {
+            return this.owner.shouldCheck(served);
         }
 
         public double checked(double remembered, double computed, int x, int z) {

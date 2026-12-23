@@ -3,6 +3,7 @@ package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.jigsaw_rewind;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.JigsawRewind;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.ShortcutVerify;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.util.RandomSource;
@@ -54,7 +55,7 @@ public abstract class MixinPlacer {
         final Object repeat = this.fcg$repeat;
         if (repeat == null) return original.call(random);
         this.fcg$repeat = null;
-        if (!JigsawRewind.active()) return original.call(random);
+        if (ShortcutVerify.JIGSAW.broken()) return original.call(random);
         final StructurePoolElement element = (StructurePoolElement) repeat;
         try {
             if (this.fcg$bounds == null) this.fcg$bounds = new Reference2ObjectOpenHashMap<>();
@@ -65,9 +66,8 @@ public abstract class MixinPlacer {
                 this.fcg$bounds.put(repeat, bounds);
             }
             if (JigsawRewind.unusable(bounds)) return original.call(random);
-            if (JigsawRewind.shouldCompare(first)) {
-                if (!JigsawRewind.sameConsumption(element, this.structureTemplateManager, bounds)) {
-                    JigsawRewind.switchOff("a replayed repeat leaves the random elsewhere than the game does");
+            if (first || ShortcutVerify.JIGSAW.firstOrDue()) {
+                if (!ShortcutVerify.JIGSAW.check(JigsawRewind.sameConsumption(element, this.structureTemplateManager, bounds), "a replayed repeat leaves the random elsewhere")) {
                     return original.call(random);
                 }
                 if (this.fcg$unverified == null) {
@@ -79,7 +79,7 @@ public abstract class MixinPlacer {
             JigsawRewind.replay(random, bounds);
             return Collections.emptyList();
         } catch (RuntimeException | LinkageError e) {
-            JigsawRewind.switchOff(e.toString());
+            ShortcutVerify.JIGSAW.broke(e);
             return original.call(random);
         }
     }
@@ -88,8 +88,7 @@ public abstract class MixinPlacer {
     private void fcg$verifyFailure() {
         final Object element = this.fcg$unverified;
         this.fcg$unverified = null;
-        if (this.pieces.size() > this.fcg$piecesBefore && this.pieces.get(this.fcg$piecesBefore) instanceof PoolElementStructurePiece piece && piece.getElement() == element) {
-            JigsawRewind.switchOff("a repeat of an element that had already failed placed a piece");
-        }
+        final boolean placed = this.pieces.size() > this.fcg$piecesBefore && this.pieces.get(this.fcg$piecesBefore) instanceof PoolElementStructurePiece piece && piece.getElement() == element;
+        ShortcutVerify.JIGSAW.check(!placed, "a repeat of an element that had already failed placed a piece");
     }
 }

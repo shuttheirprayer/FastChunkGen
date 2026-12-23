@@ -30,8 +30,7 @@ public class MixinPlugin extends ModuleMixinPlugin {
             case "interpolator_slices" -> Config.releaseInterpolationSlices;
             case "jigsaw_rewind" -> Config.rewindRepeatedJigsawElements && !ModUtil.isModLoaded("structure_layout_optimizer");
             case "noise_chunk_wrap" -> Config.skipRedundantDensityFunctionWrapping && !leavesAllocationsToModernFix();
-            case "post_processing" -> Config.skipNoOpPostProcessing;
-            case "post_processing_setblock" -> Config.skipRedundantPostProcessSetBlock;
+            case "post_processing" -> Config.skipNoOpPostProcessing || Config.skipRedundantPostProcessSetBlock && mixinName.equals("MixinLevelChunk");
             case "shared_noise" -> Config.shareNoiseBetweenChunks && !ModUtil.isModLoaded("noisium");
             case "structures" -> Config.optimizeStructureGeneration;
             case "surface_fold" -> Config.foldSurfaceRules;

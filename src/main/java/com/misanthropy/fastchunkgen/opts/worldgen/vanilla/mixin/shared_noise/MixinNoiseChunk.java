@@ -2,6 +2,7 @@ package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.shared_noise;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.CellBounds;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.NoiseMemory;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.SharedNoise;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.fill.INoiseInterpolator;
 import net.minecraft.server.level.ColumnPos;
@@ -53,7 +54,7 @@ public abstract class MixinNoiseChunk {
         final NoiseRouter router = this.fcg$router;
         this.fcg$router = null;
         if (blender != Blender.empty() || router == null) return;
-        final SharedNoise shared = SharedNoise.of(random, settings.minY(), settings.height(), this.cellWidth, this.cellHeight);
+        final SharedNoise shared = NoiseMemory.of(random).shared(settings.minY(), settings.height(), this.cellWidth, this.cellHeight);
         if (shared == null) return;
         if (shared.levelsShareable(this.initialDensityNoJaggedness)) this.fcg$sharedLevels = shared;
         if (shared.columnsShareable(this.interpolators, router, this.cellCaches)) this.fcg$sharedColumns = shared;

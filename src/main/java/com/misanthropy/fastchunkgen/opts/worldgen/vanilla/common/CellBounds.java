@@ -56,6 +56,10 @@ public final class CellBounds {
         int fcg$cellHeight();
 
         BlockState fcg$interpolatedState();
+
+        double fcg$computeUnfilled(DensityFunction filler);
+
+        double fcg$lerp(double c000, double c010, double c100, double c110, double c001, double c011, double c101, double c111);
     }
 
     public abstract static class Node {
@@ -94,7 +98,8 @@ public final class CellBounds {
             "com.craisinlord.integrated_api.mixins.structures.BeardifierMixin",
             "com.finndog.moogs_structures.mixins.terrainadaptation.BeardifierMixin",
             "com.finderfeed.fdbosses.mixin.BeardifierMixin",
-            "io.redspace.ironsspellbooks.mixin.BeardifierMixin");
+            "io.redspace.ironsspellbooks.mixin.BeardifierMixin",
+            "dev.worldgen.lithostitched.mixin.common.BeardifierMixin");
     private static final Set<String> VANILLA_BEARD_TERMS = Set.of("pieceIterator", "junctionIterator", "f_158065_", "f_158066_");
     private static volatile Field[] foreignBeardTerms;
 
@@ -222,14 +227,22 @@ public final class CellBounds {
                         node((DensityFunction) parts[3].get(function), width, height, emptyBlender, depth + 1),
                         node((DensityFunction) parts[4].get(function), width, height, emptyBlender, depth + 1));
             case "Noise":
-            case "ShiftedNoise":
             case "Shift":
-                return new Fixed(function.minValue(), function.maxValue());
+                return noise(function, (DensityFunction.NoiseHolder) parts[0].get(function));
+            case "ShiftedNoise":
+                return noise(function, (DensityFunction.NoiseHolder) parts[5].get(function));
             case "Spline":
                 return spline(((DensityFunctions.Spline) function).spline(), width, height, emptyBlender, depth + 1);
             default:
                 return Fixed.unknown();
         }
+    }
+
+    private static Node noise(DensityFunction function, DensityFunction.NoiseHolder holder) {
+        for (double amplitude : holder.noiseData().value().amplitudes()) {
+            if (amplitude < 0.0D) return Fixed.unknown();
+        }
+        return new Fixed(function.minValue(), function.maxValue());
     }
 
     private static Node spline(CubicSpline<?, ?> spline, int width, int height, boolean emptyBlender, int depth) {

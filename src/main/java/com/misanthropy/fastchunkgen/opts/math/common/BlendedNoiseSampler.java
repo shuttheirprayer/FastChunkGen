@@ -7,12 +7,6 @@ public final class BlendedNoiseSampler {
 
     private static final int MAIN = 0, MIN = 8, MAX = 24, OCTAVES = 40;
     private static final int ROW_MASK = 1023;
-    private static final double[] GRADIENTS = {
-            1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 0, 0, -1, -1, 0, 0,
-            1, 0, 1, 0, -1, 0, 1, 0, 1, 0, -1, 0, -1, 0, -1, 0,
-            0, 1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 0, 0, -1, -1, 0,
-            1, 1, 0, 0, 0, -1, 1, 0, -1, 1, 0, 0, 0, -1, -1, 0,
-    };
     private static final ThreadLocal<Column> COLUMN = ThreadLocal.withInitial(Column::new);
 
     public record Octave(byte[] permutation, double xo, double yo, double zo) {
@@ -72,31 +66,16 @@ public final class BlendedNoiseSampler {
         final double ex = dx - 1.0D, ey = dy - 1.0D, ez = dz - 1.0D;
         final double fadeX = offsets[c4 + 2], fadeY = heights[r2 + 1];
 
-        final double a = dot(p[x0y0 & 255], dx, dy, dz);
-        final double b = dot(p[x1y0 & 255], ex, dy, dz);
-        final double c = dot(p[x0y1 & 255], dx, ey, dz);
-        final double d = dot(p[x1y1 & 255], ex, ey, dz);
-        final double e = dot(p[(x0y0 + 1) & 255], dx, dy, ez);
-        final double f = dot(p[(x1y0 + 1) & 255], ex, dy, ez);
-        final double g = dot(p[(x0y1 + 1) & 255], dx, ey, ez);
-        final double h = dot(p[(x1y1 + 1) & 255], ex, ey, ez);
+        final double a = Gradients.dot(p[x0y0 & 255], dx, dy, dz);
+        final double b = Gradients.dot(p[x1y0 & 255], ex, dy, dz);
+        final double c = Gradients.dot(p[x0y1 & 255], dx, ey, dz);
+        final double d = Gradients.dot(p[x1y1 & 255], ex, ey, dz);
+        final double e = Gradients.dot(p[(x0y0 + 1) & 255], dx, dy, ez);
+        final double f = Gradients.dot(p[(x1y0 + 1) & 255], ex, dy, ez);
+        final double g = Gradients.dot(p[(x0y1 + 1) & 255], dx, ey, ez);
+        final double h = Gradients.dot(p[(x1y1 + 1) & 255], ex, ey, ez);
 
-        final double ab = a + fadeX * (b - a);
-        final double cd = c + fadeX * (d - c);
-        final double ef = e + fadeX * (f - e);
-        final double gh = g + fadeX * (h - g);
-        final double near = ab + fadeY * (cd - ab);
-        final double far = ef + fadeY * (gh - ef);
-        return near + offsets[c4 + 3] * (far - near);
-    }
-
-    private static double dot(int hash, double x, double y, double z) {
-        final int i = (hash & 15) << 2;
-        return GRADIENTS[i] * x + GRADIENTS[i | 1] * y + GRADIENTS[i | 2] * z;
-    }
-
-    private static double fade(double value) {
-        return value * value * value * (value * (value * 6.0D - 15.0D) + 10.0D);
+        return Mth.lerp3(fadeX, fadeY, offsets[c4 + 3], a, b, c, d, e, f, g, h);
     }
 
     private static int octaveIndex(int i) {
@@ -127,7 +106,7 @@ public final class BlendedNoiseSampler {
                 final double snapped = yScale != 0.0D ? (double) Mth.floor(clamped / yScale + (double) 1.0E-7F) * yScale : 0.0D;
                 this.grid[i] = grid;
                 this.heights[i << 1] = local - snapped;
-                this.heights[(i << 1) + 1] = fade(local);
+                this.heights[(i << 1) + 1] = Mth.smoothstep(local);
             }
         }
     }
@@ -168,8 +147,8 @@ public final class BlendedNoiseSampler {
                 this.gridZ[i] = gridZ;
                 this.offsets[i << 2] = dx;
                 this.offsets[(i << 2) + 1] = dz;
-                this.offsets[(i << 2) + 2] = fade(dx);
-                this.offsets[(i << 2) + 3] = fade(dz);
+                this.offsets[(i << 2) + 2] = Mth.smoothstep(dx);
+                this.offsets[(i << 2) + 3] = Mth.smoothstep(dz);
             }
             this.ready[from] = true;
         }

@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.ColumnMarker;
+import com.misanthropy.fastchunkgen.opts.worldgen.vanilla.common.NoiseMemory;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseRouter;
@@ -23,7 +24,7 @@ public abstract class MixinNoiseChunk {
 
     @ModifyExpressionValue(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/levelgen/RandomState;router()Lnet/minecraft/world/level/levelgen/NoiseRouter;"))
     private NoiseRouter fcg$hoistColumns(NoiseRouter router, @Local(argsOnly = true) RandomState random) {
-        return ColumnMarker.hoist(random, router);
+        return NoiseMemory.of(random).hoisted(router);
     }
 
     @ModifyReturnValue(method = "wrapNew", at = @At("RETURN"))
