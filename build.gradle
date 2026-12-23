@@ -44,7 +44,6 @@ def mixinConfigs = [
         "${mod_id}-opts-scheduling.mixins.json",
         "${mod_id}-opts-worldgen-general.mixins.json",
         "${mod_id}-opts-worldgen-vanilla.mixins.json",
-        "${mod_id}-rewrites-chunk-serializer.mixins.json",
         "${mod_id}-rewrites-chunkio.mixins.json",
         "${mod_id}-threading-chunkio.mixins.json",
         "${mod_id}-threading-lighting.mixins.json",

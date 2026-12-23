@@ -64,7 +64,6 @@ public class FastChunkGenPage extends OptionPage {
                         bool("fixes.disableLoggingShutdownHook"),
                         bool("fixes.enforceSafeWorldRandomAccess")),
                 group(
-                        bool("ioSystem.gcFreeChunkSerializer"),
                         bool("ioSystem.recoverFromErrors")));
     }
 

@@ -68,8 +68,6 @@
   "fastchunkgen.option.fixes.disableLoggingShutdownHook.tooltip": "Remove the log4j2 shutdown hook and force exit if a dedicated server hangs.",
   "fastchunkgen.option.fixes.enforceSafeWorldRandomAccess": "Strict Random Access",
   "fastchunkgen.option.fixes.enforceSafeWorldRandomAccess.tooltip": "Crash instead of warn when something uses the world random off-thread. For debugging.",
-  "fastchunkgen.option.ioSystem.gcFreeChunkSerializer": "GC Free Chunk Serializer",
-  "fastchunkgen.option.ioSystem.gcFreeChunkSerializer.tooltip": "Old chunk writer from C2ME. The normal one is faster and makes less garbage now, so leave this off.",
   "fastchunkgen.option.ioSystem.recoverFromErrors": "Recover From Errors",
   "fastchunkgen.option.ioSystem.recoverFromErrors.tooltip": "Regenerate chunks that fail to load. Destroys their contents.",
   "fastchunkgen.option.generalOptimizations.autoSave.mode.VANILLA": "Vanilla",

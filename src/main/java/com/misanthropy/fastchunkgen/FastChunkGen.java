@@ -2,7 +2,6 @@ package com.misanthropy.fastchunkgen;
 
 import com.misanthropy.fastchunkgen.base.common.compat.ModCompat;
 import com.misanthropy.fastchunkgen.base.common.config.ConfigSystem;
-import com.misanthropy.fastchunkgen.rewrites.chunk_serializer.TheMod;
 import com.misanthropy.fastchunkgen.threading.worldgen.common.BiomeSourceWarmup;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.common.Mod;
@@ -17,7 +16,6 @@ public class FastChunkGen {
     public static final Logger LOGGER = LoggerFactory.getLogger("FastChunkGen");
 
     public FastChunkGen() {
-        TheMod.init();
         MinecraftForge.EVENT_BUS.addListener(BiomeSourceWarmup::onLevelLoad);
         if (ModCompat.isBetterChunkLoadingPresent()) {
             MinecraftForge.EVENT_BUS.addListener(ModCompat::dropStaleBetterChunkLoadingQueue);
