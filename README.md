@@ -21,7 +21,7 @@ output goes to `build/libs/`:
 
 ## Config
 
-makes a `config/fastchunkgen.toml` when u start the game. everything is set to `"default"` by default which just means "use the built-in value". if u wanna change something just put an actual value there. unused keys get deleted automatically when u close the game.
+makes a `config/fastchunkgen.toml` when u start the game. everything is set to `"default"` by default which just means "use the built-in value". if u wanna change something just put an actual value there. unused keys get deleted automatically when the game starts. if the file is broken it gets kept as `fastchunkgen.toml.bak` and u start with the defaults.
 
 u can also override stuff with jvm flags if u really want:
 
@@ -33,37 +33,79 @@ u can also override stuff with jvm flags if u really want:
 
 safe optimizations and bug fixes. shouldn't break anything. (hopefully)
 
-| Key | Default | What it does |
-| --- | --- | --- |
-| `globalExecutorParallelism` | depends on cpu | thread pool size for worldgen + io |
-| `fixes.chunkIoThreadingIssues` | `true` | fixes vanilla chunk io thread safety |
-| `fixes.generalThreadingIssues` | `true` | fixes general vanilla chunk thread safety |
-| `fixes.worldGenThreadingIssues` | `true` | fixes world gen thread safety |
-| `fixes.vanillaWorldGenBugs` | `true` | fixes vanilla world gen bugs |
-| `fixes.disableLoggingShutdownHook` | `true` | makes server shutting down faster and less messy |
-| `generalOptimizations.reduceAllocations` | `true` | cuts down ram allocation in hot paths |
-| `generalOptimizations.optimizeScheduling` | `true` | speeds up chunk task scheduling |
-| `generalOptimizations.optimizeAsyncChunkRequest` | `true` | async chunk requests don't lock up main thread |
-| `generalOptimizations.midTickChunkTasksInterval` | `100000` ns | does chunk work between ticks |
-| `vanillaWorldGenOptimizations.enabled` | `true` | speeds up aquifers and end biomes |
-| `vanillaWorldGenOptimizations.optimizeRandomInstances` | `true` | cheaper random numbers during gen |
-| `ioSystem.optimizations` | `true` | chunk io tweaks (compression, nbt cache) |
-| `ioSystem.async` | `true` | async loading / unloading |
-| `ioSystem.replaceImpl` | parallelism >= 2 | custom chunk io implementation |
-| `ioSystem.fireForgeChunkDataEvents` | `true` | fires forge `ChunkDataEvent.Save` on async saves |
-| `ioSystem.forgeChunkDataEventsOnMainThread` | `true` | runs chunk data events on server thread |
-| `threadedLighting.enabled` | `true` | puts lighting on its own thread |
-| `threadedWorldGen.enabled` | parallelism >= 3 | **parallel world gen** |
-| `generalOptimizations.autoSave.mode` | `VANILLA` | vanilla auto save timing |
+| Key | Default | What it does                                                                                                                            |
+| --- | --- |-----------------------------------------------------------------------------------------------------------------------------------------|
+| `globalExecutorParallelism` | depends on cpu | thread pool size for worldgen + io                                                                                                      |
+| `maxViewDistance` | `32` | highest view distance u can pick. vanilla stops at 32, this goes up to 125 but needs way more ram. I wouldn't recommend going above 64. |
+| `fixes.chunkIoThreadingIssues` | `true` | fixes vanilla chunk io thread safety                                                                                                    |
+| `fixes.generalThreadingIssues` | `true` | fixes general vanilla chunk thread safety                                                                                               |
+| `fixes.worldGenThreadingIssues` | `true` | fixes world gen thread safety                                                                                                           |
+| `fixes.vanillaWorldGenBugs` | `true` | fixes vanilla world gen bugs                                                                                                            |
+| `fixes.releaseFailedDataFixerRewrites` | `true` | if one thread fails while upgrading old data the others get the error too, instead of waiting forever                                   |
+| `fixes.disableLoggingShutdownHook` | `true` | makes server shutting down faster and less messy                                                                                        |
+| `generalOptimizations.reduceAllocations` | `true` | cuts down ram allocation in hot paths                                                                                                   |
+| `generalOptimizations.overrideModernFixWorldGenAllocations` | `true` | uses our surface rule patches instead of ModernFix's                                                                                    |
+| `generalOptimizations.optimizeNoiseSampling` | `true` | faster perlin noise, same terrain                                                                                                       |
+| `generalOptimizations.optimizeScheduling` | `true` | speeds up chunk task scheduling                                                                                                         |
+| `generalOptimizations.optimizeAsyncChunkRequest` | `true` | async chunk requests don't lock up main thread                                                                                          |
+| `generalOptimizations.midTickChunkTasksInterval` | `100000` ns | does chunk work between ticks                                                                                                           |
+| `generalOptimizations.playerTicketSlots` | `-1` | how many chunks one player can have loading at once. vanilla is 4, `-1` means one per worker thread                                     |
+| `generalOptimizations.autoSave.mode` | `ENHANCED` | saves chunks when the server has time left. `VANILLA` and `PERIODIC` (every 6000 ticks) work too                                        |
+| `generalOptimizations.autoSave.delay` | `20000` ms | how long a changed chunk waits before `ENHANCED` saves it                                                                               |
+| `vanillaWorldGenOptimizations.enabled` | `true` | all the world gen speedups, see the list below                                                                                          |
+| `vanillaWorldGenOptimizations.optimizeRandomInstances` | `true` | cheaper random numbers during gen                                                                                                       |
+| `ioSystem.optimizations` | `true` | chunk io tweaks (compression, nbt cache)                                                                                                |
+| `ioSystem.skipMissingExternalChunkDelete` | `true` | avoids a hidden error on every chunk save on windows                                                                                    |
+| `ioSystem.directBlockStateEncoding` | `true` | writes blocks straight to nbt, same output                                                                                              |
+| `ioSystem.chunkStreamVersion` | `-1` | compression for new saves. `-1` vanilla, `1` gzip, `2` zlib, `3` none                                                                   |
+| `ioSystem.async` | `true` | async loading / unloading                                                                                                               |
+| `ioSystem.replaceImpl` | parallelism >= 2 | custom chunk io implementation                                                                                                          |
+| `ioSystem.chunkDataCacheSoftLimit` | `8192` | waiting saves before the disk has to catch up. only used when `replaceImpl` is off                                                      |
+| `ioSystem.chunkDataCacheLimit` | `32768` | hard limit for the same thing                                                                                                           |
+| `ioSystem.recoverFromErrors` | `true` | regens chunks that fail to load instead of crashing. its just like vanilla                                                              |
+| `ioSystem.fireForgeChunkDataEvents` | `true` | fires forge `ChunkDataEvent.Save` on async saves                                                                                        |
+| `ioSystem.forgeChunkDataEventsOnMainThread` | `true` | runs chunk data events on server thread                                                                                                 |
+| `threadedLighting.enabled` | `true` | puts lighting on its own thread                                                                                                         |
+| `threadedWorldGen.enabled` | parallelism >= 3 | **parallel world gen**                                                                                                                  |
+| `threadedWorldGen.allowThreadedFeatures` | `true` | trees, ores and structures in parallel too                                                                                              |
+| `threadedWorldGen.reduceLockRadius` | `true` | locks fewer neighbour chunks per step                                                                                                   |
+| `threadedWorldGen.asyncScheduling` | `true` | plans the gen work off the server thread                                                                                                |
+| `threadedWorldGen.allowGenerationCancellation` | `true` | stops working on chunks nobody needs anymore. turn it off if a pre-gen mod acts weird                                                   |
+
+#### World gen speedups
+
+all of these start with `vanillaWorldGenOptimizations.` and are on by default. the terrain stays the same as vanilla. the risky ones compare themselves with vanilla now and then and turn themselves off if they are ever wrong.
+
+| Key | What it does |
+| --- | --- |
+| `optimizeAquifer` | faster aquifers |
+| `useEndBiomeCache` | remembers end biome noise per column |
+| `flatClimateSearch` | faster biome lookup |
+| `columnClimateCache` | climate noise once per biome column |
+| `columnDensityCache` | height independent terrain noise once per block column |
+| `shareNoiseBetweenChunks` | neighbour chunks share the noise they both need |
+| `memoizeFlatCacheColumns` | remembers flat noise outside the chunk |
+| `writeNoiseDirectly` | puts stone, water and lava straight into the chunk section |
+| `reuseSurfaceRules` | builds the surface rules once per worker |
+| `foldSurfaceRules` | skips surface rules that only work at another height or in another biome |
+| `skipDeepSurfaceRules` | applies deepslate and bedrock without counting stone depth |
+| `optimizeStructureGeneration` | faster structure placement |
+| `rewindRepeatedJigsawElements` | doesn't retry jigsaw pieces that already failed |
+| `skipNoOpPostProcessing` | skips fluid ticks and shape updates that change nothing |
+| `skipRedundantPostProcessSetBlock` | skips block writes that change nothing |
+| `cacheDensityFunctionHashes` | remembers density function hashes |
+| `skipRedundantDensityFunctionWrapping` | skips a wrapper map in every chunk |
+| `identityPreservingDensityFunctionMapAll` | keeps unchanged density functions instead of rebuilding them |
+| `releaseInterpolationSlices` | frees terrain noise arrays earlier |
+| `releaseNoiseChunkAfterCarving` | frees terrain noise after the caves are done |
+| `releaseCarvingMasksAfterFeatures` | frees cave masks after the features are done |
 
 ### Tier 2 -- turned off by default
 
 experimental or breaks other mods. don't touch unless u know what u doing.
 
-| Key | Default | Why is off                                                                                                                                                                            |
-| --- | --- |---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ioSystem.gcFreeChunkSerializer` | `false` | Writes raw NBT bytes. **Breaks `ChunkDataEvent.Save`**, so mods saving extra chunk data via Forge capabilities lose everything.                                                       |
-| `ioSystem.recoverFromErrors` | `true`  | Regens chunks that fail to load instead of crashing. Its just like vanilla                                                                                                            |
+| Key | Default | Why is off |
+| --- | --- | --- |
 | `fixes.enforceSafeWorldRandomAccess` | `false` | Crashes the game instead of logging a warning when a mod touches world random off-thread. Useful for finding broken mods. But generally it will just annoy long-term running servers. |
 
 ## Mod Compatibility
@@ -73,9 +115,9 @@ FastChunkGen checks what mods u have loaded when mixins run. If this mod does st
 | Mod | Conflict | What happens                                                                                                                                                                                                                                       |
 | --- | --- |----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **ModernFix** | `mixin.perf.worldgen_allocation` touches the same 3 methods as us (`SurfaceRules$SequenceRule.tryApply`, `SurfaceRules$Context.updateY`, `MaterialRuleList.calculate`) | **FastChunkGen is better.** Ours uses prebuilt arrays instead of iterating lists. ModernFix's `optimize_surface_rules` is untouched. set `generalOptimizations.overrideModernFixWorldGenAllocations = false` if u want ModernFix to do it instead. |
-| **ModernFix** | `mixin.perf.release_protochunks` clears futures while our threaded worldgen uses them | Both can run fine, but mod logs a warning telling u what config keys to tweak if chunks ever get stuck.                                                                                                                                            |
+| **ModernFix** | `mixin.perf.release_protochunks` clears futures while our threaded worldgen uses them | We turn it off while the game starts and log it. ur ModernFix config file stays the same. |
 | **ModernFix** | `bugfix.chunk_deadlock`, `bugfix.paper_chunk_patches` | Works fine. They use `@Inject`/`@WrapOperation`, FastChunkGen use higher mixin priority so both work.                                                                                                                                              |
-| **Radium** (and Lithium/Canary) | `NbtCompound.copy`, and a chunk access cache on `ServerChunkCache` | We turn off our `MixinNbtCompound`/`MixinNbtList` since Radium's version is identical code. Our chunk priority mixin stays on, it binds fine alongside Radium's cache.                                                                                                                          |
+| **Radium** (and Lithium/Canary) | `NbtCompound.copy`, and a chunk access cache on `ServerChunkCache` | We turn off our `MixinNbtCompound`/`MixinNbtList` since Radium's version is identical code. Our chunk priority also works inside Radium's own chunk waiting.                                                                                                                          |
 | **ThreadTweak** | `Util.backgroundExecutor` / `Util.ioPool` | Compatible. Touches different methods, no issues.                                                                                                                                                                                                  |
 | **FastNoise (zfastnoise)** | `NoiseBasedChunkGenerator.createBiomes` / `fillFromNoise` | Compatible. We redirect different stuff in the same methods.                                                                                                                                                                                       |
 | **FerriteCore** | `ResourceLocation`, `StateHolder` | Compatible. Just accessors, no overlap.                                                                                                                                                                                                            |
@@ -84,31 +126,37 @@ FastChunkGen checks what mods u have loaded when mixins run. If this mod does st
 
 ## What's changed from upstream C2ME
 
-Stuff ported: base, chunk IO thread fixes, general thread fixes, worldgen thread fixes, vanilla worldgen bugfixes, allocation tweaks, chunk access, chunk IO tweaks, scheduling, worldgen tweaks, chunk serializer rewrite, chunk IO rewrite, threaded chunk IO, threaded lighting, threaded world gen.
+Stuff ported: base, chunk IO thread fixes, general thread fixes, worldgen thread fixes, vanilla worldgen bugfixes, allocation tweaks, chunk access, chunk IO tweaks, scheduling, worldgen tweaks, chunk IO rewrite, threaded chunk IO, threaded lighting, threaded world gen, noise math, higher view distance.
 
-Stuff **NOT** ported: `client-uncapvd`, `notickvd`, `server-utils`, `natives-opts`, `opts-math`. These caused couple of problems. I gave up on porting them. Not so useful stuff anyway.
+Stuff **NOT** ported: `notickvd`, `server-utils`, `natives-opts`. These caused couple of problems. I gave up on porting them. Not so useful stuff anyway.
 
 ### Extra fixes added in this port
+There might be some that I missed, but overall theres A LOT of fixes and performance improvements, original ideas!
 
 **Data integrity**
 
 - Block entity NBT is captured on the server thread when saving starts instead of calling `saveWithFullMetadata()` inside the IO worker. Original C2ME saved live block entities off-thread which raced with the main thread and corrupted modded blocks.
 - Async saving actually fires Forge `ChunkDataEvent.Save` on the server thread now. Upstream was missing this, which silently wiped extra data added by Forge mods on every save.
+- A chunk that can't be written (full disk, locked file) stays in ram and gets retried instead of being lost.
+- A mod crashing inside `ChunkDataEvent.Save` doesn't take the whole chunk with it anymore.
 - `ChunkDataEvent.Load` got moved to the main thread and runs before the chunk reaches `FULL` status.
 
 **Hangs and crashes fixed**
 
 - Fixed an infinite loop in threaded worldgen errors where unwrapping `CompletionException` read the same exception forever and froze a worker thread.
 - Chunk scheduling loop now resets its running flag in a `finally` block so an exception doesn't permanently freeze chunk loading.
+- `/reload` doesn't freeze the server forever anymore when a mod's reload listener fails.
 - Neighbor locks get released properly if a chunk task fails. Previously it would leak the lock and that area of the map could never generate again.
 - `ChunkHolder.getOrScheduleFuture` clears placeholder futures on failure so chunks don't get stuck forever.
+- One chunk failing to generate doesn't stop the server from saving or closing anymore.
 - Off-thread requests now clean up their ticket if loading fails instead of keeping the chunk stuck in RAM.
 - Dedicated server doesn't instantly run `System.exit(0)` on shutdown anymore. It sets a 30 second timeout instead so normal shutdowns keep their logs and exit codes properly.
 
 **Performance tweaks**
 
-- Chunk storage thread idle loop reduced from 5000 to 200, and replaced the array set with a hash set (way faster on packs with lots of dimensions).
-- Removed an unnecessary per-read timeout task that allocated 2 futures and a timer on every single chunk read. Now it only runs if debug mode is on.
+- Chunk storage thread got rewritten. It sleeps when there is nothing to do, and reading a chunk right after saving it always gives the new data.
+- Loading a chunk the server is waiting for goes before everything else.
+- The server wakes up the moment a chunk it waits for is ready. Windows could add up to 16ms to each of those waits, so `/locate` and treasure maps can be nearly 2x faster there.
 - Blocking waits use proper parking instead of polling every 100µs.
 
 **Misc / Cleanup**
