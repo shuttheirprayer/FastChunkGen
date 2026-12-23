@@ -2,13 +2,18 @@ package com.misanthropy.fastchunkgen.base.common.util;
 
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.TimeUnit;
 
-public class InvokingExecutorService implements ExecutorService {
+public class InvokingExecutorService extends AbstractExecutorService {
 
     public static final InvokingExecutorService INSTANCE = new InvokingExecutorService();
+
+    @Override
+    public void execute(@NotNull Runnable command) {
+        command.run();
+    }
 
     @Override
     public void shutdown() {
@@ -23,68 +28,16 @@ public class InvokingExecutorService implements ExecutorService {
 
     @Override
     public boolean isShutdown() {
-        throw new UnsupportedOperationException();
+        return false;
     }
 
     @Override
     public boolean isTerminated() {
+        return false;
+    }
+
+    @Override
+    public boolean awaitTermination(long timeout, @NotNull TimeUnit unit) {
         throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public boolean awaitTermination(long timeout, @NotNull TimeUnit unit) throws InterruptedException {
-        throw new UnsupportedOperationException();
-    }
-
-    @NotNull
-    @Override
-    public <T> Future<T> submit(@NotNull Callable<T> task) {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                return task.call();
-            } catch (Exception e) {
-                throw new RuntimeException(e);
-            }
-        }, this);
-    }
-
-    @NotNull
-    @Override
-    public <T> Future<T> submit(@NotNull Runnable task, T result) {
-        return CompletableFuture.runAsync(task, this).thenApply(unused -> result);
-    }
-
-    @NotNull
-    @Override
-    public Future<?> submit(@NotNull Runnable task) {
-        return CompletableFuture.runAsync(task, this);
-    }
-
-    @NotNull
-    @Override
-    public <T> List<Future<T>> invokeAll(@NotNull Collection<? extends Callable<T>> tasks) throws InterruptedException {
-        throw new UnsupportedOperationException();
-    }
-
-    @NotNull
-    @Override
-    public <T> List<Future<T>> invokeAll(@NotNull Collection<? extends Callable<T>> tasks, long timeout, @NotNull TimeUnit unit) throws InterruptedException {
-        throw new UnsupportedOperationException();
-    }
-
-    @NotNull
-    @Override
-    public <T> T invokeAny(@NotNull Collection<? extends Callable<T>> tasks) throws InterruptedException, ExecutionException {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public <T> T invokeAny(@NotNull Collection<? extends Callable<T>> tasks, long timeout, @NotNull TimeUnit unit) throws InterruptedException, ExecutionException, TimeoutException {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public void execute(@NotNull Runnable command) {
-        command.run();
     }
 }

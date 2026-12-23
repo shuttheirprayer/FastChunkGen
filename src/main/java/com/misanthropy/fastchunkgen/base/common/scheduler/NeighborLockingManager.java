@@ -1,6 +1,5 @@
 package com.misanthropy.fastchunkgen.base.common.scheduler;
 
-import com.misanthropy.fastchunkgen.base.common.structs.SimpleObjectPool;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceArraySet;
 import net.minecraft.world.level.ChunkPos;
@@ -15,11 +14,6 @@ public class NeighborLockingManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("NeighborLockingManager");
     private static final ReferenceArraySet<Runnable> NO_LISTENERS = new ReferenceArraySet<>(0);
 
-    private final SimpleObjectPool<ReferenceArraySet<Runnable>> pool = new SimpleObjectPool<>(
-            pool -> new ReferenceArraySet<>(4),
-            ReferenceArraySet::clear,
-            256
-    );
     private final Long2ReferenceOpenHashMap<ReferenceArraySet<Runnable>> activeLocks = new Long2ReferenceOpenHashMap<>();
 
     public boolean isLocked(long pos) {
@@ -41,14 +35,13 @@ public class NeighborLockingManager {
                 LOGGER.error("Failed to notify lock release at chunk {}", new ChunkPos(pos), t);
             }
         }
-        pool.release(runnables);
     }
 
     public void addReleaseListener(long pos, Runnable runnable) {
         ReferenceArraySet<Runnable> runnables = activeLocks.get(pos);
         if (runnables == null) throw new IllegalStateException("Not locked");
         if (runnables == NO_LISTENERS) {
-            runnables = pool.alloc();
+            runnables = new ReferenceArraySet<>(4);
             activeLocks.put(pos, runnables);
         }
         runnables.add(runnable);

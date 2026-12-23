@@ -49,7 +49,7 @@ public class ChunkStatusUtils {
                 target.toLong(),
                 lockTargets,
                 action,
-                target + " " + status,
+                status,
                 async
         );
         return task.getFuture();

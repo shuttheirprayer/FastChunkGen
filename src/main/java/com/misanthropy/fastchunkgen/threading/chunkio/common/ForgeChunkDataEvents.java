@@ -44,7 +44,7 @@ public class ForgeChunkDataEvents {
                 listener.invoke(event);
                 return;
             } catch (Throwable t) {
-                LOGGER.error("{} failed to add its data to chunk {}, attempt {} of {}", listener.listenerName(), ((ChunkDataEvent.Save) event).getChunk().getPos(), attempt, ATTEMPTS, t);
+                LOGGER.error("{} failed to add its data to chunk {}, attempt {} of {}", listener, ((ChunkDataEvent.Save) event).getChunk().getPos(), attempt, ATTEMPTS, t);
             }
         }
     }

@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
 import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,6 +22,7 @@ public class SchedulingManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("FastChunkGen Scheduling Manager");
 
     public static final int MAX_LEVEL = ChunkLevel.MAX_LEVEL + 1;
+    private static final int SYNC_LOAD_RADIUS = ChunkStatus.maxDistance();
     private final DynamicPriorityQueue<ScheduledTask> queue = new DynamicPriorityQueue<>(MAX_LEVEL + 1);
     private final Long2ReferenceOpenHashMap<ObjectArraySet<ScheduledTask>> pos2Tasks = new Long2ReferenceOpenHashMap<>();
     private final Long2IntOpenHashMap prioritiesFromLevel = new Long2IntOpenHashMap();
@@ -61,7 +63,7 @@ public class SchedulingManager {
                 schedule0(task);
             } else {
                 final long pos = task.centerPos();
-                queue.enqueue(task, prioritiesFromLevel.get(pos));
+                queue.enqueue(task, priorityOf(pos));
                 pos2Tasks.computeIfAbsent(pos, unused -> new ObjectArraySet<>()).add(task);
                 scheduleExecution();
             }
@@ -127,15 +129,17 @@ public class SchedulingManager {
         final ObjectArraySet<ScheduledTask> locks = this.pos2Tasks.get(pos);
         if (locks == null || locks.isEmpty()) return;
 
-        int fromSyncLoad = MAX_LEVEL;
-        if (currentSyncLoad != null) {
-            final int chebyshevDistance = chebyshev(pos, currentSyncLoad.toLong());
-            if (chebyshevDistance <= 8) fromSyncLoad = chebyshevDistance;
-        }
-        final int priority = Math.min(prioritiesFromLevel.get(pos), fromSyncLoad);
+        final int priority = priorityOf(pos);
         for (ScheduledTask lock : locks) {
             queue.changePriority(lock, priority);
         }
+    }
+
+    private int priorityOf(long pos) {
+        final int fromLevel = prioritiesFromLevel.get(pos);
+        if (currentSyncLoad == null) return fromLevel;
+        final int distance = chebyshev(pos, currentSyncLoad.toLong());
+        return distance <= SYNC_LOAD_RADIUS ? Math.min(fromLevel, distance) : fromLevel;
     }
 
     public void setCurrentSyncLoad(ChunkPos pos) {
@@ -161,8 +165,8 @@ public class SchedulingManager {
     }
 
     private void updateSyncLoadInternal(ChunkPos pos) {
-        for (int xOff = -8; xOff <= 8; xOff++) {
-            for (int zOff = -8; zOff <= 8; zOff++) {
+        for (int xOff = -SYNC_LOAD_RADIUS; xOff <= SYNC_LOAD_RADIUS; xOff++) {
+            for (int zOff = -SYNC_LOAD_RADIUS; zOff <= SYNC_LOAD_RADIUS; zOff++) {
                 updatePriorityInternal(ChunkPos.asLong(pos.x + xOff, pos.z + zOff));
             }
         }

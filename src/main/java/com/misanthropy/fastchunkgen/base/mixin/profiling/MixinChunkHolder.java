@@ -31,7 +31,7 @@ public abstract class MixinChunkHolder {
     @Inject(method = "getOrScheduleFuture", at = @At("RETURN"))
     private void postGetChunkAt(ChunkStatus targetStatus, ChunkMap chunkStorage, CallbackInfoReturnable<CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>>> cir) {
         if (JvmProfiler.INSTANCE instanceof IVanillaJfrProfiler profiler && this.levelHeightAccessor instanceof ServerLevel serverWorld && !cir.getReturnValue().isDone()) {
-            final ProfiledDuration finishable = profiler.startChunkLoadSchedule(this.getPos(), serverWorld.dimension(), targetStatus.toString());
+            final ProfiledDuration finishable = profiler.startChunkLoadSchedule(this.getPos(), serverWorld.dimension(), targetStatus);
             if (finishable != null) {
                 cir.getReturnValue().exceptionally(unused -> null).thenRun(finishable::finish);
             }

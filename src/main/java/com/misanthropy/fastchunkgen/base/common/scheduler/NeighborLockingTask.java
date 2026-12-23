@@ -2,6 +2,7 @@ package com.misanthropy.fastchunkgen.base.common.scheduler;
 
 import com.google.common.base.Preconditions;
 import com.misanthropy.fastchunkgen.base.common.GlobalExecutors;
+import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,12 +17,12 @@ public class NeighborLockingTask<T> implements ScheduledTask {
     private final long center;
     private final long[] names;
     private final Supplier<CompletableFuture<T>> action;
-    private final String desc;
+    private final Object desc;
     private final boolean async;
     private final CompletableFuture<T> future = new CompletableFuture<>();
     private boolean acquired = false;
 
-    public NeighborLockingTask(SchedulingManager schedulingManager, long center, long[] names, Supplier<CompletableFuture<T>> action, String desc, boolean async) {
+    public NeighborLockingTask(SchedulingManager schedulingManager, long center, long[] names, Supplier<CompletableFuture<T>> action, Object desc, boolean async) {
         this.schedulingManager = schedulingManager;
         this.center = center;
         this.names = names;
@@ -86,7 +87,7 @@ public class NeighborLockingTask<T> implements ScheduledTask {
             try {
                 postAction.run();
             } catch (Throwable t) {
-                LOGGER.error("Error while running chunk task post action for {}", this.desc, t);
+                LOGGER.error("Error while running chunk task post action for {} {}", new ChunkPos(this.center), this.desc, t);
             }
             if (throwable != null) this.future.completeExceptionally(throwable);
             else this.future.complete(result);

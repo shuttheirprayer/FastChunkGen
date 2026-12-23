@@ -7,9 +7,11 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.ReportedException;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.util.thread.BlockableEventLoop;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkStatus;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
@@ -22,7 +24,11 @@ import java.util.function.IntFunction;
 @Mixin(ChunkMap.class)
 public abstract class MixinChunkRangeFuture {
 
+    @Shadow @Final private Long2ObjectLinkedOpenHashMap<ChunkHolder> updatingChunkMap;
+
     @Shadow private volatile Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleChunkMap;
+
+    @Shadow @Final private BlockableEventLoop<Runnable> mainThreadExecutor;
 
     @Shadow protected abstract ReportedException debugFuturesAndCreateReportedException(IllegalStateException exception, String details);
 
@@ -39,13 +45,14 @@ public abstract class MixinChunkRangeFuture {
         int side = margin * 2 + 1;
         List<CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>>> futures = new ArrayList<>(side * side);
         List<ChunkHolder> holders = new ArrayList<>(side * side);
+        Long2ObjectLinkedOpenHashMap<ChunkHolder> known = this.mainThreadExecutor.isSameThread() ? this.updatingChunkMap : this.visibleChunkMap;
         ChunkPos center = holder.getPos();
         int cx = center.x;
         int cz = center.z;
         for (int dz = -margin; dz <= margin; dz++) {
             for (int dx = -margin; dx <= margin; dx++) {
                 int distance = Math.max(Math.abs(dx), Math.abs(dz));
-                ChunkHolder neighbour = this.visibleChunkMap.get(ChunkPos.asLong(cx + dx, cz + dz));
+                ChunkHolder neighbour = known.get(ChunkPos.asLong(cx + dx, cz + dz));
                 if (neighbour == null) {
                     return CompletableFuture.completedFuture(Either.right(new UnloadedChunk(cx + dx, cz + dz, null)));
                 }

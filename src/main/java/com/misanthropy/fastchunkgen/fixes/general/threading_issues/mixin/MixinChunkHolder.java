@@ -8,9 +8,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkStatus;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -35,12 +33,7 @@ public abstract class MixinChunkHolder {
     private AtomicReferenceArray<CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>>> futures;
     @Shadow private CompletableFuture<ChunkAccess> chunkToSave;
     @Unique
-    private Object schedulingMutex = new Object();
-
-    @Inject(method = "<init>", at = @At("RETURN"))
-    private void onInit(CallbackInfo info) {
-        this.schedulingMutex = new Object();
-    }
+    private final Object schedulingMutex = new Object();
 
     /**
      * @author ishland
@@ -84,7 +77,7 @@ public abstract class MixinChunkHolder {
         }
         // synchronization: see below
         synchronized (this) {
-            this.updateChunkToSave(completableFuture2, "schedule " + targetStatus);
+            this.updateChunkToSave(completableFuture2.exceptionally(unused -> UNLOADED_CHUNK), "schedule " + targetStatus);
         }
         completableFuture2.whenComplete((either, throwable) -> {
             if (throwable != null) {
@@ -93,7 +86,7 @@ public abstract class MixinChunkHolder {
             }
             future.complete(either);
         });
-        this.futures.set(i, completableFuture2);
+        this.futures.compareAndSet(i, future, completableFuture2);
         completableFuture2.whenComplete((either, throwable) -> {
             if (throwable != null) {
                 synchronized (this.schedulingMutex) {

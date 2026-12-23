@@ -8,6 +8,7 @@ import net.minecraft.util.profiling.jfr.JfrProfiler;
 import net.minecraft.util.profiling.jfr.callback.ProfiledDuration;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
@@ -34,11 +35,11 @@ public class MixinJfrProfiler implements IVanillaJfrProfiler {
 
 
     @Override
-    public ProfiledDuration startChunkLoadSchedule(ChunkPos chunkPos, ResourceKey<Level> world, String targetStatus) {
+    public ProfiledDuration startChunkLoadSchedule(ChunkPos chunkPos, ResourceKey<Level> world, ChunkStatus targetStatus) {
         if (!ChunkLoadScheduleEvent.TYPE.isEnabled()) {
             return null;
         } else {
-            ChunkLoadScheduleEvent event = new ChunkLoadScheduleEvent(chunkPos, world, targetStatus);
+            ChunkLoadScheduleEvent event = new ChunkLoadScheduleEvent(chunkPos, world, targetStatus.toString());
             event.begin();
             return event::commit;
         }

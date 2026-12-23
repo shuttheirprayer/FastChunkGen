@@ -2,7 +2,6 @@ package com.misanthropy.fastchunkgen.opts.worldgen.vanilla.mixin.density_functio
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.misanthropy.fastchunkgen.base.common.util.C2MEForkJoinWorkerThreadFactory;
 import com.misanthropy.fastchunkgen.base.common.util.DensityScratch;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
@@ -12,8 +11,6 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
-
-import java.util.Arrays;
 
 @Mixin(targets = "net.minecraft.world.level.levelgen.DensityFunctions$Ap2")
 public abstract class MixinAp2 {
@@ -55,49 +52,15 @@ public abstract class MixinAp2 {
         DensityFunctions.TwoArgumentSimpleFunction.Type type = this.type;
         DensityFunction argument2 = this.argument2;
         if (type == DensityFunctions.TwoArgumentSimpleFunction.Type.ADD) {
-            if (!(Thread.currentThread() instanceof C2MEForkJoinWorkerThreadFactory.C2MEForkJoinWorkerThread worker)) {
-                DensityScratch fallback = DensityScratch.fallback();
-                int depth = fallback.depth;
-                double[][] cache = fallback.scratch;
-                double[] scratch = depth < cache.length ? cache[depth] : null;
-                if (scratch == null || scratch.length != out.length) {
-                    scratch = new double[out.length];
-                    if (depth < cache.length) {
-                        cache[depth] = scratch;
-                    }
-                } else {
-                    Arrays.fill(scratch, 0.0);
-                }
-                fallback.depth = depth + 1;
-                try {
-                    argument2.fillArray(scratch, provider);
-                    for (int i = 0; i < out.length; i++) {
-                        out[i] += scratch[i];
-                    }
-                } finally {
-                    fallback.depth = depth;
-                }
-                return;
-            }
-            int depth = worker.scratchDepth;
-            double[][] cache = worker.scratch;
-            double[] scratch = depth < cache.length ? cache[depth] : null;
-            if (scratch == null || scratch.length != out.length) {
-                scratch = new double[out.length];
-                if (depth < cache.length) {
-                    cache[depth] = scratch;
-                }
-            } else {
-                Arrays.fill(scratch, 0.0);
-            }
-            worker.scratchDepth = depth + 1;
+            DensityScratch borrowed = DensityScratch.current();
+            double[] scratch = borrowed.borrow(out.length);
             try {
                 argument2.fillArray(scratch, provider);
                 for (int i = 0; i < out.length; i++) {
                     out[i] += scratch[i];
                 }
             } finally {
-                worker.scratchDepth = depth;
+                borrowed.giveBack();
             }
         } else if (type == DensityFunctions.TwoArgumentSimpleFunction.Type.MAX) {
             double max = argument2.maxValue();
